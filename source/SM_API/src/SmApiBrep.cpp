@@ -2074,16 +2074,27 @@ SmApiStatus SmApiFilletEdges
     if( lXSectType == 0 ) eFSGType = SM_FSG_LINEAR;
     else if( lXSectType == 2 ) eFSGType = SM_FSG_BLEND_CURVE;
 
-    SmFilletExecutive sFilExec( *pContext, pBrep );
-    sFilExec.SetDoGlobalMerge( TRUE );
+    // smlib-rs: where the fillet fails, it is tried once more with the rails that lie past a
+    // smooth seam at both ends rolled over onto the face beyond (a rim along a strip of round
+    // narrower than the fillet); a failed fillet leaves the body as it was
+    for( int iTry = 0; iTry < 2; iTry++ )
+    {
+        SmFilletExecutive sFilExec( *pContext, pBrep );
+        sFilExec.SetDoGlobalMerge( TRUE );
+        sFilExec.SetRollRailsPastSeams( iTry == 1 );
 
-    SER( sFilExec.SetFilletParameters( pBrep, rEdges,
-                                       eFSGType, SM_FS_CONST_RADIUS,
-                                       dRadius, NULL,
-                                       -1.0, -1.0, -1.0, -1.0,
-                                       lContinuity, dThumbweight ) );
+        SER( sFilExec.SetFilletParameters( pBrep, rEdges,
+                                           eFSGType, SM_FS_CONST_RADIUS,
+                                           dRadius, NULL,
+                                           -1.0, -1.0, -1.0, -1.0,
+                                           lContinuity, dThumbweight ) );
 
-    SER( sFilExec.DoFillet() );
+        SmStatus eFillet = sFilExec.DoFillet();
+        if( eFillet == SM_SUCCESS )
+            break;
+        if( iTry == 1 )
+            SER( eFillet );
+    }
 
     pBrep->StitchAndOrient();
 
@@ -2126,16 +2137,25 @@ SmApiStatus SmApiFilletEdgesPerEdge
     for( ULONG i = 0; i < rEdges.GetSize(); i++ )
         sRadiusTypes.Add( SM_FS_CONST_RADIUS );
 
-    SmFilletExecutive sFilExec( *pContext, pBrep );
-    sFilExec.SetDoGlobalMerge( TRUE );
+    // smlib-rs: tried once more with rails past smooth seams rolled over, as SmApiFilletEdges
+    for( int iTry = 0; iTry < 2; iTry++ )
+    {
+        SmFilletExecutive sFilExec( *pContext, pBrep );
+        sFilExec.SetDoGlobalMerge( TRUE );
+        sFilExec.SetRollRailsPastSeams( iTry == 1 );
 
-    SER( sFilExec.SetFilletParameters( pBrep, rEdges,
-                                       rXSectTypes, sRadiusTypes,
-                                       rRadii, NULL,
-                                       -1.0, -1.0, -1.0, -1.0,
-                                       lContinuity, dThumbweight ) );
+        SER( sFilExec.SetFilletParameters( pBrep, rEdges,
+                                           rXSectTypes, sRadiusTypes,
+                                           rRadii, NULL,
+                                           -1.0, -1.0, -1.0, -1.0,
+                                           lContinuity, dThumbweight ) );
 
-    SER( sFilExec.DoFillet() );
+        SmStatus eFillet = sFilExec.DoFillet();
+        if( eFillet == SM_SUCCESS )
+            break;
+        if( iTry == 1 )
+            SER( eFillet );
+    }
 
     pBrep->StitchAndOrient();
 

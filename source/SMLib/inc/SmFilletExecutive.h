@@ -447,6 +447,10 @@ public:
   void     SetDoPiecewiseMerge       (SmBoolean bDoPiecewiseMerge) { m_bDoPiecewiseMerge    = bDoPiecewiseMerge; }
   void     SetDoTopologyInsertion    (SmBoolean bDoInsert)         { m_bDoTopologyInsertion = bDoInsert; }
   void     SetDoGlobalMerge          (SmBoolean bDoGlobalMerge)    { m_bDoGlobalMerge       = bDoGlobalMerge; }
+  // smlib-rs: roll a rail past a smooth seam at both ends of its edge over onto the face beyond
+  // before the corners are made (CreateFilletBrep); SmApiFilletEdges tries it where a fillet fails
+  void     SetRollRailsPastSeams     (SmBoolean bRoll)             { m_bRollRailsPastSeams  = bRoll; }
+  SmBoolean m_bRollRailsPastSeams = FALSE;
   void     SetDoTrimming             (SmBoolean bDoTrim)           { m_bDoTrimming          = bDoTrim; }
   SmStatus SetBevelCorner            (SmVertex * pCornerVert);
   SmStatus SetFilletBrepEdgeMap      ();

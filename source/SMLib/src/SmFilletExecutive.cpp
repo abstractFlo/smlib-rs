@@ -2124,7 +2124,8 @@ SmStatus SmFilletExecutive::CreateFilletBrep
   // Process corners by calculating the vertices first.
   // Those vertices will determine the connectivity between
   // corner surfaces and the adjacent edge fillets.
-  // smlib-rs: a rail past a smooth seam at both ends of its edge, on the face beyond it (a
+  // smlib-rs, where m_bRollRailsPastSeams is set (SmApiFilletEdges, when a fillet fails without):
+  // a rail past a smooth seam at both ends of its edge, on the face beyond it (a
   // rim along a strip of round so narrow its fillet touches only the next face), is rolled
   // over onto that face before the corners are made; where it crosses the seam in between,
   // TestRollOver rolls it back. One past the seam at one end only is rolled over there by
@@ -2134,7 +2135,7 @@ SmStatus SmFilletExecutive::CreateFilletBrep
   SmTArray<ULONG>           sRolledRails;
   SmTArray<SmEdge*>         sRolledSeams;
   SmTArray<SmFace*>         sRolledFaces;
-  for ( solverIdx=0; solverIdx<m_vFilletSolvers.GetSize(); solverIdx++ )
+  for ( solverIdx=0; m_bRollRailsPastSeams && solverIdx<m_vFilletSolvers.GetSize(); solverIdx++ )
     {
       SmFilletSolver * pFS = m_vFilletSolvers[solverIdx];
       SmEdge * pEdge = pFS->GetEdgeuse(0)->GetEdge();

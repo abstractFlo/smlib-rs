@@ -12,9 +12,11 @@ NVIDIA's its SMLib is based on.
 
 - A constant-radius fillet along a strip of round so narrow that the fillet touches only the face
   beyond it, such as the top rim of a cylinder cut by a box with rounded edges, rounds at the size
-  asked: the strip and its seam go into the round. Such a rail is rolled over onto the face beyond
-  before the corners are made, and a corner whose side edge is a smooth seam its rail does not
-  reach puts its vertex on the fillet's cross section instead of failing.
+  asked: the strip and its seam go into the round. Where a fillet fails, `SmApiFilletEdges` and
+  `SmApiFilletEdgesPerEdge` try it once more with such rails rolled over onto the face beyond
+  before the corners are made; a fillet that works keeps its result. A corner whose side edge is
+  a smooth seam its rail does not reach puts its vertex on the fillet's cross section instead of
+  failing.
 
 ## [0.1.6] - 2026-11-29
 
