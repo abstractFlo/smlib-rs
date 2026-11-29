@@ -8,6 +8,10 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-11-29
+
+Based on NVIDIA usd-brep 1.0.2.
+
 ### Fixed
 
 - A constant-radius fillet along a strip of round so narrow that the fillet touches only the face
@@ -142,7 +146,8 @@ OpenUSD layer, Python bindings and build tooling, with the changes below.
   reads them instead of crashing the volume.
 - Builds with gcc 15 under `-Werror`.
 
-[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.3...v0.1.4
