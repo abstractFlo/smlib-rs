@@ -6164,7 +6164,10 @@ static SmStatus sm_FindRolloverSideEdge
           // Otherwise, the fillet surface will be hanging over a cliff,
           // and we'll extend the side face (or add a new little face)
           // to intersect the fillet.
-          if ( bConvexFillet == bConvexSideEdge )
+          // A tangent side edge is rolled over onto the next face whatever its convexity
+          // (a round running into a concave one, as on the ceiling of a shelled box): the
+          // trimming below is for a fillet that crashes into a face meeting it at an angle.
+          if ( bConvexFillet == bConvexSideEdge && !rbIsTangentialSideEdge )
           {
               // Trimming process
               rbTrimSideFaces = TRUE;
@@ -6316,8 +6319,8 @@ static SmStatus sm_FindRolloverSideEdge
           SmBoolean bConvexSideEdge = sm_TestSideEdgeConvexity(
               pSideEdge, rbIsTangentialSideEdge );
 
-          // Cliff or crash (comment above).
-          if ( bConvexFillet == bConvexSideEdge )
+          // Cliff or crash (comment above); a tangent side edge is rolled over.
+          if ( bConvexFillet == bConvexSideEdge && !rbIsTangentialSideEdge )
           {
               // Trimming process
               rbTrimSideFaces = TRUE;

@@ -12,12 +12,18 @@ fn run_case(name: &str) {
     let case: Value = serde_json::from_str(&std::fs::read_to_string(folder.join(format!("{name}.json"))).unwrap()).unwrap();
     let mut body = Brep::read_from_file(body_file.to_str().unwrap(), false).unwrap();
     let faces_before = body.face_count();
+    let volume_before = body.volume(1e-6).unwrap();
     let every: Vec<EdgeHandle> = body.edges().iter().map(|edge| edge.handle()).collect();
     let edges: Vec<EdgeHandle> = case["edges"].as_array().unwrap().iter().map(|index| every[index.as_u64().unwrap() as usize]).collect();
     let outcome = body.fillet_edges(&edges, case["radius"].as_f64().unwrap(), CrossSection::Circular, 1, 1.0);
     assert!(outcome.is_ok(), "{name}: {:?}", outcome.map_err(|error| error.message));
     assert!(body.is_manifold_solid(), "{name}: the rounded body is not a closed solid");
     assert!(body.face_count() >= faces_before + edges.len(), "{name}: {} faces, fewer than one round per edge", body.face_count());
+    // the volume the rounds add, where the case gives it
+    if let Some(added) = case["added"].as_f64() {
+        let rounded = body.volume(1e-6).unwrap() - volume_before;
+        assert!((rounded - added).abs() < 1e-3 * added, "{name}: the rounds add {rounded} mm³, not {added}");
+    }
     drop(body);
     thread::bury();
 }
@@ -25,4 +31,19 @@ fn run_case(name: &str) {
 #[test]
 fn fillet_guess_past_edge_end() {
     run_case("fillet-guess-past-edge-end");
+}
+
+#[test]
+fn fillet_rollover_at_closed_edge_vertex() {
+    run_case("fillet-rollover-at-closed-edge-vertex");
+}
+
+#[test]
+fn fillet_rollover_onto_concave_round() {
+    run_case("fillet-rollover-onto-concave-round");
+}
+
+#[test]
+fn fillet_rollover_in_shelled_corner() {
+    run_case("fillet-rollover-in-shelled-corner");
 }

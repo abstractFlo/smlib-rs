@@ -522,6 +522,19 @@ SmBoolean bDebugFVUs=FALSE;
           if ( eIntType == SM_IP_UNDEFINED || eIntType == SM_IP_UNKNOWN ) { continue; }
           sSrf2GuessUV = rTsectPnt.UVPos( 1-lRailIndex );
 
+          // The TsectPnt may still hold the uv found on the face before the rollover (a
+          // corner vertex of a closed edge whose rail runs onto the adjacent face): use it
+          // only where it lies on this other surface and near the guess, else drop the
+          // guess point on the surface below.
+          SmPoint2d  sStoredUV( sSrf2GuessUV.x, sSrf2GuessUV.y );
+          SmExtent2d sStoredDomain = pSrf2Base->GetNaturalUVDomain();
+          SetupOffsetExtension( pSrf2Base, sStoredDomain );
+          SmPoint3d  sStoredPt3D;
+          if (   ! sStoredDomain.ContainsPoint2d( sStoredUV )
+              || rpSrf2Offset->EvaluatePoint( sStoredUV, sStoredPt3D ) != SM_SUCCESS
+              || sStoredPt3D.DistanceBetween( sSrf1GuessPt3D ) > smos_Fabs( m_dFilletRadii[0] ) + smos_Fabs( m_dFilletRadii[1] ) )
+            { continue; }
+
           bFoundSrf2UVGuess = TRUE;
           break;
       }

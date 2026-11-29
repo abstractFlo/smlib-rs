@@ -8,6 +8,15 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- A constant-radius fillet whose contact line runs over a smooth seam onto the next face rolls
+  over onto it in two cases it failed in before: where the filleted edge is closed and its one
+  vertex lies where the line has left the face (the corner was recomputed from the uv it had on
+  the face before, far outside the next one, and the fillet failed), and where the next face is a
+  concave round, such as the ceiling of a shelled box going over into its rounded edge (the seam
+  was taken for a face the fillet crashes into, and a broken body came back as a success).
+
 ## [0.1.5] - 2026-11-23
 
 Based on NVIDIA usd-brep 1.0.2.
