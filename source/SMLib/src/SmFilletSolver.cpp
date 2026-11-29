@@ -5695,6 +5695,57 @@ SmStatus sm_RefineRailCurveClassification (
 } // end sm_RefineRailCurveClassification
 
 /*******************************************************************//**
+PURPOSE: Roll a rail over a tangent side edge onto the face beyond it, from the
+    start of the fillet: the rail's offset surface becomes that face's.
+
+NOTES: Added in smlib-rs. As ProcessRollOver does for a tangent rollover found along
+    a rail, for a rail that is already past the side edge where the fillet starts (a
+    corner whose side edge is a smooth seam the other rail does not reach).
+    TestRollOver then classifies the rail against pTangentFace and rolls it back
+    where it crosses the seam again.
+***********************************************************************/
+SmStatus SmFilletSolver::RollRailOntoTangentFace
+  (ULONG          lRailIndex,    // in : rail to roll over
+   SmEdge       * pSideEdge,     // in : the tangent edge between its face and pTangentFace
+   SmFace       * pTangentFace,  // in : the face it rolls onto
+   SmFilletGeom * pFilletGeom)   // in : the fillet geom that starts there
+{
+  NER( pSideEdge ); NER( pTangentFace ); NER( pFilletGeom );
+  // rolled over already: the rail, made since, still gets its face
+  if ( GetSurface( lRailIndex )->GetBaseSurface() == pTangentFace->GetSurface() )
+    {
+      SmFilletEdge * pMadeRail = pFilletGeom->GetRail( lRailIndex );
+      if ( pMadeRail != NULL )
+        { pMadeRail->SetOriginalFace( pTangentFace ); }
+      return SM_SUCCESS;
+    }
+  SmBoolean bOppositeNormals = FALSE;
+  if ( ! sm_TestManifoldTangentRollover( pSideEdge, bOppositeNormals, m_dTangencyTolerance, 0 ) )
+    { SER( SM_ERR ); }
+
+  double dOffsetDist = GetSurface( lRailIndex )->GetOffsetDistance();
+  if ( bOppositeNormals )
+    {
+      dOffsetDist *= -1.0;
+      m_dOrientations[lRailIndex] *= -1.0;
+    }
+  SmSurface * pTangentSurface = pTangentFace->GetSurface(); NER( pTangentSurface );
+  SmOffsetSurface * pNewOffSrf = new (m_crContext) SmOffsetSurface( dOffsetDist, *pTangentSurface );
+  pNewOffSrf->SetAllowExtension( TRUE );
+  SetSurface( lRailIndex, pNewOffSrf );
+  pNewOffSrf = new (m_crContext) SmOffsetSurface( dOffsetDist, *pTangentSurface );
+  pNewOffSrf->SetAllowExtension( TRUE );
+  pFilletGeom->SetOffsetSurface( lRailIndex, pNewOffSrf );
+
+  SmFilletEdge * pRail = pFilletGeom->GetRail( lRailIndex );
+  if ( pRail != NULL )
+    { pRail->SetOriginalFace( pTangentFace ); }
+
+  return SM_SUCCESS;
+
+} // end SmFilletSolver::RollRailOntoTangentFace
+
+/*******************************************************************//**
 PURPOSE: Test for and process rollover fillets.
 
 NOTES:

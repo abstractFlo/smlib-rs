@@ -8,6 +8,14 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- A constant-radius fillet along a strip of round so narrow that the fillet touches only the face
+  beyond it, such as the top rim of a cylinder cut by a box with rounded edges, rounds at the size
+  asked: the strip and its seam go into the round. Such a rail is rolled over onto the face beyond
+  before the corners are made, and a corner whose side edge is a smooth seam its rail does not
+  reach puts its vertex on the fillet's cross section instead of failing.
+
 ## [0.1.6] - 2026-11-29
 
 Based on NVIDIA usd-brep 1.0.2.

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmFilletSolver.h 
@@ -312,6 +313,13 @@ public:
                          SmTsectPnt       & rNextPoint);
                
   SmStatus     TestRollOver(SmTArray<SmFilletCorner*> & rAdjustedCorners);
+
+  // Roll a rail over a tangent side edge onto the face beyond it from the start: the rail's
+  // offset surface becomes that face's, in the solver and in pFilletGeom (added in smlib-rs).
+  SmStatus     RollRailOntoTangentFace(ULONG          lRailIndex,
+                                       SmEdge       * pSideEdge,
+                                       SmFace       * pTangentFace,
+                                       SmFilletGeom * pFilletGeom);
   SmStatus     TrimRails();
 
   // utilities

@@ -1943,6 +1943,128 @@ SmBoolean bDebugMe = FALSE;
 } // end SmFilletExecutive::CreateFilletCorners
 
 /*******************************************************************//**
+PURPOSE: Where a filleted edge ends, the point where the fillet's cross section
+    touches the face of one of its rails (added in smlib-rs).
+
+NOTES: rbFound is FALSE where the solver finds no ball there.
+***********************************************************************/
+static SmStatus sm_ContactAtEdgeEnd
+  (SmFilletSolver * pFS,         // in :
+   ULONG            lRail,       // in : the rail whose contact is wanted
+   SmBoolean        bAtStart,    // in : TRUE = at the edge's start, FALSE = at its end
+   SmPoint3d      & rContact,    // out:
+   SmBoolean      & rbFound)     // out:
+{
+  rbFound = FALSE;
+  SmEdge     * pEdge  = pFS->GetEdgeuse(0)->GetEdge();     NER( pEdge );
+  SmCurve    * pCurve = pEdge->GetCurve();                  NER( pCurve );
+  SmExtent1d   sIvl   = pEdge->GetInterval();
+  SmVector3d   sPV[2];
+  SER( pCurve->Evaluate( bAtStart ? sIvl.GetMin() : sIvl.GetMax(), 1, TRUE, sPV ));
+
+  // guesses: the end point dropped on both faces
+  SmVector2d sUVs[2];
+  for ( ULONG ii = 0; ii < 2; ii++ )
+    {
+      SmFace    * pFace = pFS->GetEdgeuse(ii)->GetFace();  NER( pFace );
+      SmSurface * pSurf = pFace->GetSurface();              NER( pSurf );
+      SmSolution sData[16];
+      SmSolutionArray sSolutions( 16, sData );
+      SER( pSurf->GlobalPointSolve( pFace->GetUVDomain(), SM_SO_MINIMIZE, sPV[0],
+                                    pFS->GetThisApproxTol3d(), NULL, SM_SR_SINGLE, sSolutions ));
+      if ( sSolutions.GetSize() < 1 )
+        { return SM_SUCCESS; }
+      sUVs[ii] = SmPoint2d( sSolutions[0].m_vStart[0], sSolutions[0].m_vStart[1] );
+    }
+  // the ball may touch a face's surface past the face: the domains extended as for tracing
+  SmExtent2d sDomain1 = pFS->GetSurface(0)->GetBaseSurface()->GetNaturalUVDomain();
+  SmExtent2d sDomain2 = pFS->GetSurface(1)->GetBaseSurface()->GetNaturalUVDomain();
+  pFS->SetupOffsetExtension( pFS->GetSurface(0)->GetBaseSurface(), sDomain1 );
+  pFS->SetupOffsetExtension( pFS->GetSurface(1)->GetBaseSurface(), sDomain2 );
+  SmTsectPnt sTsect;
+  SmBoolean  bFound = FALSE;
+  if ( pFS->PointOnPlaneSolve( sPV[0], sPV[1], sDomain1, sDomain2, sUVs[0], sUVs[1], bFound, sTsect ) != SM_SUCCESS || !bFound )
+    { return SM_SUCCESS; }
+  const SmSurface * pBase = pFS->GetSurface( lRail )->GetBaseSurface();  NER( pBase );
+  SER( pBase->EvaluatePoint( sTsect.UVPos( lRail ), rContact ));
+  rbFound = TRUE;
+  return SM_SUCCESS;
+} // end sm_ContactAtEdgeEnd
+
+/*******************************************************************//**
+PURPOSE: The face across a tangent edge of pFace that a point dropped on it lies in
+    (added in smlib-rs).
+
+NOTES: rpBeyond is NULL where the point lies in pFace or in no such face.
+***********************************************************************/
+static SmStatus sm_TangentFaceHolding
+  (SmFace          * pFace,        // in :
+   const SmPoint3d & crPoint,      // in :
+   double            dTangencyDeg, // in :
+   double            dPast,        // in : how far past the tangent edge the point must be
+   double            dNear,        // in : how close to the face beyond it
+   const SmVertex  * cpAt,         // in : the corner it is looked at from
+   SmEdge         *& rpSeam,       // out: the tangent edge
+   SmFace         *& rpBeyond,     // out: the face across it
+   SmBoolean       & rbAtCorner)   // out: the tangent edge runs from cpAt
+{
+  rpSeam = NULL;
+  rpBeyond = NULL;
+  rbAtCorner = FALSE;
+  SmPointClassification sPC( SmTol::GetZoneTol3d( pFace ) );
+  if ( pFace->Point3DClassify( crPoint, SmTol::GetZoneTol3d( pFace ), FALSE, sPC ) == SM_SUCCESS
+       && sPC.GetPointClass() != SM_PC_UNKNOWN )
+    { return SM_SUCCESS; }
+
+  SmTArray<SmEdge*> sEdges;
+  pFace->GetEdges( sEdges );
+  for ( ULONG ii = 0; ii < sEdges.GetSize(); ii++ )
+    {
+      SmEdge * pSeam = sEdges[ii];
+      if ( ! pSeam->IsTangentEdge( dTangencyDeg ) )
+        { continue; }
+      // a point on the seam (a chain of rims ending where the seam does) is not past it
+      SmSolution sSeamData[16];
+      SmSolutionArray sSeamSolutions( 16, sSeamData );
+      if (   pSeam->GetCurve() == NULL
+          || pSeam->GetCurve()->GlobalPointSolve( pSeam->GetInterval(), SM_SO_MINIMIZE, crPoint, SM_EFF_ZERO_SQRT,
+                                                  NULL, NULL, SM_SR_SINGLE, sSeamSolutions ) != SM_SUCCESS
+          || sSeamSolutions.GetSize() < 1
+          || sSeamSolutions[0].m_vStart.m_dSolutionValue < dPast )
+        { continue; }
+      SmTArray<SmFace*> sFaces;
+      pSeam->GetFaces( sFaces );
+      for ( ULONG jj = 0; jj < sFaces.GetSize(); jj++ )
+        {
+          SmFace * pOther = sFaces[jj];
+          if ( pOther == pFace )
+            { continue; }
+          SmSurface * pSurf = pOther->GetSurface();
+          if ( pSurf == NULL )
+            { continue; }
+          SmSolution sData[16];
+          SmSolutionArray sSolutions( 16, sData );
+          if ( pSurf->GlobalPointSolve( pOther->GetUVDomain(), SM_SO_MINIMIZE, crPoint,
+                                        SM_EFF_ZERO_SQ, NULL, SM_SR_SINGLE, sSolutions ) != SM_SUCCESS
+               || sSolutions.GetSize() < 1
+               || sSolutions[0].m_vStart.m_dSolutionValue > dNear )
+            { continue; }
+          SmPoint2d sUV( sSolutions[0].m_vStart[0], sSolutions[0].m_vStart[1] );
+          SmPointClassification sOtherPC( SmTol::GetZoneTol3d( pOther ) );
+          if ( pOther->PointClassify( sUV, SmTol::GetZoneTol3d( pOther ), FALSE, FALSE, sOtherPC ) == SM_SUCCESS
+               && sOtherPC.GetPointClass() != SM_PC_UNKNOWN )
+            {
+              rpSeam     = pSeam;
+              rpBeyond   = pOther;
+              rbAtCorner = ( pSeam->GetStartVertex() == cpAt || pSeam->GetEndVertex() == cpAt );
+              return SM_SUCCESS;
+            }
+        }
+    }
+  return SM_SUCCESS;
+} // end sm_TangentFaceHolding
+
+/*******************************************************************//**
 PURPOSE: This routine create fillets and their topologies in m_pFilletBrep
     for the geometry in m_pTargetBrep. 
 
@@ -2002,6 +2124,63 @@ SmStatus SmFilletExecutive::CreateFilletBrep
   // Process corners by calculating the vertices first.
   // Those vertices will determine the connectivity between
   // corner surfaces and the adjacent edge fillets.
+  // smlib-rs: a rail past a smooth seam at both ends of its edge, on the face beyond it (a
+  // rim along a strip of round so narrow its fillet touches only the next face), is rolled
+  // over onto that face before the corners are made; where it crosses the seam in between,
+  // TestRollOver rolls it back. One past the seam at one end only is rolled over there by
+  // TestRollOver; a corner whose side edge is such a seam rolls the other rail over itself
+  // (SmFilletVertex::CalcRailIntEdgeuse).
+  SmTArray<SmFilletSolver*> sRolledSolvers;
+  SmTArray<ULONG>           sRolledRails;
+  SmTArray<SmEdge*>         sRolledSeams;
+  SmTArray<SmFace*>         sRolledFaces;
+  for ( solverIdx=0; solverIdx<m_vFilletSolvers.GetSize(); solverIdx++ )
+    {
+      SmFilletSolver * pFS = m_vFilletSolvers[solverIdx];
+      SmEdge * pEdge = pFS->GetEdgeuse(0)->GetEdge();
+      if ( pFS->GetFirstFilletGeom() == NULL || pEdge->IsClosed() || pEdge->GetStartVertex() == NULL || pEdge->GetEndVertex() == NULL )
+        { continue; }
+      double dTangencyDeg = SM_RAD2DEG( pFS->GetTangencyTolerance() );
+      for ( ULONG lRail = 0; lRail < 2; lRail++ )
+        {
+          SmFace * pFace = pFS->GetEdgeuse(lRail)->GetFace();
+          SmEdge * pSeam = NULL;
+          SmFace * pBeyond = NULL;
+          SmBoolean bPast[2] = { FALSE, FALSE };
+          for ( ULONG lEnd = 0; lEnd < 2; lEnd++ )
+            {
+              SmPoint3d sContact;
+              SmBoolean bFound = FALSE;
+              SmStatus eContact = sm_ContactAtEdgeEnd( pFS, lRail, lEnd == 0, sContact, bFound );
+              if ( eContact != SM_SUCCESS || !bFound )
+                { continue; }
+              SmEdge * pEndSeam = NULL;
+              SmFace * pEndBeyond = NULL;
+              SmBoolean bAtCorner = FALSE;
+              double dPast = smos_Max( 100.0 * pFS->GetThisApproxTol3d(), 1.0e-3 * smos_Fabs( pFS->GetSurface( lRail )->GetOffsetDistance() ) );
+              const SmVertex * cpEnd = ( lEnd == 0 ) ? pEdge->GetStartVertex() : pEdge->GetEndVertex();
+              double dNear = smos_Fabs( pFS->GetSurface( lRail )->GetOffsetDistance() );
+              if ( sm_TangentFaceHolding( pFace, sContact, dTangencyDeg, dPast, dNear, cpEnd, pEndSeam, pEndBeyond, bAtCorner ) != SM_SUCCESS || pEndBeyond == NULL )
+                { continue; }
+              if ( pBeyond != NULL && pBeyond != pEndBeyond )
+                { pBeyond = NULL; break; }
+              // the seam the rail rolls over is one that does not run from the corner, if any
+              if ( pSeam == NULL || !bAtCorner )
+                { pSeam = pEndSeam; }
+              pBeyond = pEndBeyond;
+              bPast[lEnd] = TRUE;
+            }
+          if ( pBeyond == NULL || !bPast[0] || !bPast[1] )
+            { continue; }
+          if ( pFS->RollRailOntoTangentFace( lRail, pSeam, pBeyond, pFS->GetFirstFilletGeom() ) != SM_SUCCESS )
+            { continue; }
+          sRolledSolvers.Add( pFS );
+          sRolledRails.Add( lRail );
+          sRolledSeams.Add( pSeam );
+          sRolledFaces.Add( pBeyond );
+        }
+    }
+
   for ( cornerIdx=0; cornerIdx<m_vFilletCorners.GetSize(); cornerIdx++ )
     {
       SmFilletCorner * pCorner = m_vFilletCorners[cornerIdx];
@@ -2125,6 +2304,14 @@ SmStatus SmFilletExecutive::CreateFilletBrep
   // edge and vertex will be inserted.
   // Another example is a degenerate corner, which is handled separately.
   // So for every corner, adjust topology as required.
+
+  // smlib-rs: the rails of rolled-over fillets exist now; they lie on the face beyond the seam
+  for ( ULONG lRolled = 0; lRolled < sRolledSolvers.GetSize(); lRolled++ )
+    {
+      SER( sRolledSolvers[lRolled]->RollRailOntoTangentFace( sRolledRails[lRolled], sRolledSeams[lRolled],
+                                                             sRolledFaces[lRolled], sRolledSolvers[lRolled]->GetFirstFilletGeom() ));
+    }
+
   for ( cornerIdx=0; cornerIdx<m_vFilletCorners.GetSize(); cornerIdx++ )
     {
       SmFilletCorner * pCorner = m_vFilletCorners[cornerIdx];

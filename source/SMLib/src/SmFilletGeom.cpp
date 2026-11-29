@@ -2251,6 +2251,57 @@ SmBoolean bDebugFVUs=FALSE;
       // when still not found
       if ( !bFoundIntersection )
         {
+          // A tangent corner between two filleted edges whose side edge is a smooth seam
+          // the rail does not reach: the rail stays on its face past the corner, and the
+          // other edge's rail starts there too, rolled over the seam (a rim running over a
+          // narrow strip of round). The vertex is where the fillet's cross section at the
+          // filleted vertex meets this face; the rollover of the other rail follows.
+          if (   pOptFG == NULL
+              && m_cpCorner->GetCornerType() == SM_FCR_N_x_2
+              && m_cpCorner->IsTangentCorner()
+              && pFilletGeom2 != NULL
+              && pSideEdge->IsTangentEdge( SM_RAD2DEG( pFilletGeom1->GetFilletSolver()->GetTangencyTolerance() ) ) )
+            {
+              SmFilletSolver * pFS1      = pFilletGeom1->GetFilletSolver();
+              SmFilletSolver * pFS2      = pFilletGeom2->GetFilletSolver();
+              SmFace         * pRailFace = pFS1->GetEdgeuse( lRailIndex )->GetFace();
+              // the other filleted edge's face beyond the seam, and its rail there
+              SmTArray<SmFace*> sSeamFaces;
+              pSideEdge->GetFaces( sSeamFaces );
+              SmFace * pBeyondFace = NULL;
+              for ( ULONG lFace = 0; lFace < sSeamFaces.GetSize(); lFace++ )
+                {
+                  if ( sSeamFaces[lFace] != pRailFace ) { pBeyondFace = sSeamFaces[lFace]; }
+                }
+              ULONG lRail2 = ( pFS2->GetEdgeuse( 0 )->GetFace() == pBeyondFace ) ? 0 : 1;
+              if (   pBeyondFace != NULL
+                  && pFS2->GetEdgeuse( lRail2 )->GetFace() == pBeyondFace
+                  && pFS2->GetEdgeuse( 1-lRail2 )->GetFace() == pFS1->GetEdgeuse( 1-lRailIndex )->GetFace() )
+                {
+                  SER( pFS2->RollRailOntoTangentFace( lRail2, pSideEdge, pRailFace, pFilletGeom2 ) );
+                  SetPointClass( SM_PC_FACE, pRailFace );
+                  SetFilletVertexType( SM_FV_ON_CROSS_SECTION );
+                  SER( CalcVertOnCrossSection() );
+                  if ( IsProcessed() )
+                    {
+                      // both fillets start from the same ball, on the same two surfaces now
+                      SmFilletVertexuse * pVU2 = GetVUAtRailEnd( pFilletGeom2 );
+                      if ( pVU2 != NULL )
+                        {
+                          SmTsectPnt & rTsect2 = pVU2->GetTsectPnt();
+                          rTsect2 = rTsectPnt1;
+                          if ( lRail2 != lRailIndex )
+                            {
+                              SmPoint2d sSwap = rTsect2.UVPos( 0 );
+                              rTsect2.UVPos( 0 ) = rTsect2.UVPos( 1 );
+                              rTsect2.UVPos( 1 ) = sSwap;
+                            }
+                        }
+                      return SM_SUCCESS;
+                    }
+                }
+            }
+
           // inform the public as needed
           SetStatus( SM_FV_NO_INT_RAIL_EU );
 
@@ -2394,6 +2445,14 @@ SmBoolean bDebugMe = FALSE ;
 
           SmFace *pFace = (SmFace*)pMate->GetPointClassObject();
           NER( pFace );
+          // a rail rolled over onto the face beyond a seam has its mate there (smlib-rs)
+          const SmSurface * pMateBase   = pFilletGeom1->GetOffsetSurface( 1-lRailIndex )->GetBaseSurface();
+          SmFace          * pRolledFace = ( pMateBase != NULL ) ? pMateBase->GetFace() : NULL;
+          if ( pRolledFace != NULL && pRolledFace != pFace && pFace->GetSurface() != pMateBase )
+            {
+              pFace = pRolledFace;
+              pMate->SetPointClass( SM_PC_FACE, pFace );
+            }
           SmPoint2d sUV1 = rTsectPnt1.UVPos(1-lRailIndex);
           SmPoint3d sPnt1;
 

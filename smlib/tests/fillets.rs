@@ -18,11 +18,15 @@ fn run_case(name: &str) {
     let outcome = body.fillet_edges(&edges, case["radius"].as_f64().unwrap(), CrossSection::Circular, 1, 1.0);
     assert!(outcome.is_ok(), "{name}: {:?}", outcome.map_err(|error| error.message));
     assert!(body.is_manifold_solid(), "{name}: the rounded body is not a closed solid");
-    assert!(body.face_count() >= faces_before + edges.len(), "{name}: {} faces, fewer than one round per edge", body.face_count());
+    // the faces the round leaves, where the case gives them (it may swallow some); else one more per edge
+    match case["faces"].as_u64() {
+        Some(faces) => assert_eq!(body.face_count(), faces as usize, "{name}: faces"),
+        None => assert!(body.face_count() >= faces_before + edges.len(), "{name}: {} faces, fewer than one round per edge", body.face_count()),
+    }
     // the volume the rounds add, where the case gives it
     if let Some(added) = case["added"].as_f64() {
         let rounded = body.volume(1e-6).unwrap() - volume_before;
-        assert!((rounded - added).abs() < 1e-3 * added, "{name}: the rounds add {rounded} mm³, not {added}");
+        assert!((rounded - added).abs() < 1e-3 * added.abs(), "{name}: the rounds add {rounded} mm³, not {added}");
     }
     drop(body);
     thread::bury();
@@ -46,4 +50,9 @@ fn fillet_rollover_onto_concave_round() {
 #[test]
 fn fillet_rollover_in_shelled_corner() {
     run_case("fillet-rollover-in-shelled-corner");
+}
+
+#[test]
+fn fillet_rollover_swallows_a_strip() {
+    run_case("fillet-rollover-swallows-a-strip");
 }

@@ -27,3 +27,11 @@ given the volume the rounds add).
   (`sm_FindRolloverSideEdge`).
 - **fillet-rollover-in-shelled-corner**: the foot of a boss in a corner of a rounded box shelled
   2.4 mm open at the bottom (1 mm), both of the above at once.
+- **fillet-rollover-swallows-a-strip**: the top rim of a cylinder (r 20.7) cut by a box whose top
+  edges are rounded 18 mm, so that a strip of that round, 0.7 mm wide, crosses the cylinder's top
+  at y = ±20 (4 mm). The fillet of the rim's arcs on the strips touches only the flat top: the
+  corners where they meet the rest of the rim found no crossing of the rail with the seam
+  (`SmFilletVertex::CalcRailIntEdgeuse`), and SMLib had no rollover onto a tangent face from the
+  start of a fillet. The strips and seams go into the round: 8 faces, the volume that of the
+  plain cylinder rounded 4 mm (128802.23 mm³ in SMLib) to 0.1 mm³.
+
