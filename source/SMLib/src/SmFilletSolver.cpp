@@ -1593,6 +1593,13 @@ static int sbDumpFVUs=0;
       SmBSplineCurve * pUVCurveFilletedEdge = NULL ;
       SER(pEUFilletedEdge->GetOrCreateUVTrimCurve( pUVCurveFilletedEdge ));
 
+      // smlib-rs: a rail rolled over onto the face beyond a seam has its uvs on that face's
+      // surface, not on the one this edgeuse's trim curve is on: sorted by the other side
+      if (   lWhichSurf == 0
+          && GetSurface( 0 )->GetBaseSurface() != pEUFilletedEdge->GetFace()->GetSurface()
+          && GetSurface( 1 )->GetBaseSurface() == GetEdgeuse( 1 )->GetFace()->GetSurface() )
+        { continue; }
+
       // special case: don't sort SmTsectPnts on closed UVTrimCurves
       if ( pUVCurveFilletedEdge->IsClosed( sIvl ) )
         {

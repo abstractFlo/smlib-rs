@@ -449,6 +449,19 @@ SMAPI_EXPORT SmApiStatus SmApiFilletEdges(
     double dThumbweight                  ///< [in ]: Thumbweight for blend (default 1.0)                    <br>
 );
 
+// Added in smlib-rs: as SmApiFilletEdges, a rail past a smooth seam at both ends of its edge
+// rolled over onto the face beyond it first (a rim along a strip of round narrower than the
+// fillet, which the round swallows). For a second try where SmApiFilletEdges fails, on a copy
+// of the body as it was: a failed fillet does not leave the body exactly as it was.
+SMAPI_EXPORT SmApiStatus SmApiFilletEdgesRolled(
+    SmBrep* pBrep,                        ///< [in/out]: Brep to fillet                                      <br>
+    SmTArray<SmEdge*>& rEdges,            ///< [in ]: Edges to fillet                                        <br>
+    double dRadius,                       ///< [in ]: Fillet radius                                          <br>
+    ULONG lXSectType,                     ///< [in ]: 0=linear, 1=circular, 2=blend curve                    <br>
+    ULONG lContinuity,                    ///< [in ]: 1=G1, 2=G2, 3=G3 for blend curves                      <br>
+    double dThumbweight                  ///< [in ]: Thumbweight for blend (default 1.0)                    <br>
+);
+
 SMAPI_EXPORT SmApiStatus SmApiFilletEdgesPerEdge(
     SmBrep* pBrep,                                          ///< [in/out]: Brep to fillet                                  <br>
     SmTArray<SmEdge*>& rEdges,                              ///< [in ]: Edges to fillet                                    <br>

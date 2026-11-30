@@ -15,7 +15,11 @@ fn run_case(name: &str) {
     let volume_before = body.volume(1e-6).unwrap();
     let every: Vec<EdgeHandle> = body.edges().iter().map(|edge| edge.handle()).collect();
     let edges: Vec<EdgeHandle> = case["edges"].as_array().unwrap().iter().map(|index| every[index.as_u64().unwrap() as usize]).collect();
-    let outcome = body.fillet_edges(&edges, case["radius"].as_f64().unwrap(), CrossSection::Circular, 1, 1.0);
+    let radius = case["radius"].as_f64().unwrap();
+    let outcome = match case["op"].as_str() {
+        Some("fillet_rolled") => body.fillet_edges_rolled(&edges, radius, CrossSection::Circular, 1, 1.0),
+        _ => body.fillet_edges(&edges, radius, CrossSection::Circular, 1, 1.0),
+    };
     assert!(outcome.is_ok(), "{name}: {:?}", outcome.map_err(|error| error.message));
     assert!(body.is_manifold_solid(), "{name}: the rounded body is not a closed solid");
     // the faces the round leaves, where the case gives them (it may swallow some); else one more per edge
@@ -55,4 +59,9 @@ fn fillet_rollover_in_shelled_corner() {
 #[test]
 fn fillet_rollover_swallows_a_strip() {
     run_case("fillet-rollover-swallows-a-strip");
+}
+
+#[test]
+fn fillet_rollover_strip_and_back() {
+    run_case("fillet-rollover-strip-and-back");
 }

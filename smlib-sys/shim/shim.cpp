@@ -1275,6 +1275,15 @@ int cs_fillet_edges(CsBrep* value, CsEdge* const* edges, size_t count, double ra
     CS_CATCH("SmApiFilletEdges")
 }
 
+int cs_fillet_edges_rolled(CsBrep* value, CsEdge* const* edges, size_t count, double radius, uint32_t crossSection, uint32_t continuity, double thumbweight)
+{
+    CS_TRY
+    SmTArray<SmEdge*> list = edgeList(edges, count);
+    CS_CHECK("SmApiFilletEdgesRolled", SmApiFilletEdgesRolled(asBrep(value), list, radius, crossSection, continuity, thumbweight));
+    return 0;
+    CS_CATCH("SmApiFilletEdgesRolled")
+}
+
 int cs_fillet_edges_per_edge(CsBrep* value, CsEdge* const* edges, size_t count, const double* radii, const int32_t* crossSections, uint32_t continuity, double thumbweight)
 {
     CS_TRY

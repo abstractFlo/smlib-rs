@@ -2124,7 +2124,7 @@ SmStatus SmFilletExecutive::CreateFilletBrep
   // Process corners by calculating the vertices first.
   // Those vertices will determine the connectivity between
   // corner surfaces and the adjacent edge fillets.
-  // smlib-rs, where m_bRollRailsPastSeams is set (SmApiFilletEdges, when a fillet fails without):
+  // smlib-rs, where m_bRollRailsPastSeams is set (SmApiFilletEdgesRolled):
   // a rail past a smooth seam at both ends of its edge, on the face beyond it (a
   // rim along a strip of round so narrow its fillet touches only the next face), is rolled
   // over onto that face before the corners are made; where it crosses the seam in between,

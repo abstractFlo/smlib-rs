@@ -8,6 +8,26 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Added
+
+- `Brep::fillet_edges_rolled` (`SmApiFilletEdgesRolled`): rounds as `fillet_edges` does, a rail
+  that lies past a smooth seam at both ends of its edge rolled over onto the face beyond it first,
+  for a rim along a strip of round narrower than the fillet. Meant as a second try where
+  `fillet_edges` fails, on a copy of the body as it was before: a failed fillet does not leave
+  the body exactly as it was.
+
+### Changed
+
+- `SmApiFilletEdges` and `SmApiFilletEdgesPerEdge` no longer try a failed fillet a second time
+  with such rails rolled over (0.1.7): the second try worked on the body the first had changed.
+
+### Fixed
+
+- A rolled-over rail's points were sorted along the uv trim curve of the face it left, and its
+  fillet came out as long as the next one in a tangent chain: where a rim's round runs over a
+  strip of round and back onto it (a holder's sleeve and neck under a box with rounded edges),
+  the body came out open. It rounds now.
+
 ## [0.1.7] - 2026-11-29
 
 Based on NVIDIA usd-brep 1.0.2.

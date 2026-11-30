@@ -2284,18 +2284,14 @@ SmBoolean bDebugFVUs=FALSE;
                   SER( CalcVertOnCrossSection() );
                   if ( IsProcessed() )
                     {
-                      // both fillets start from the same ball, on the same two surfaces now
+                      // both fillets start from the same ball, on the same two surfaces now:
+                      // the other's uvs are this one's (its curve parameter stays its own)
                       SmFilletVertexuse * pVU2 = GetVUAtRailEnd( pFilletGeom2 );
                       if ( pVU2 != NULL )
                         {
                           SmTsectPnt & rTsect2 = pVU2->GetTsectPnt();
-                          rTsect2 = rTsectPnt1;
-                          if ( lRail2 != lRailIndex )
-                            {
-                              SmPoint2d sSwap = rTsect2.UVPos( 0 );
-                              rTsect2.UVPos( 0 ) = rTsect2.UVPos( 1 );
-                              rTsect2.UVPos( 1 ) = sSwap;
-                            }
+                          rTsect2.UVPos( lRail2 )   = rTsectPnt1.UVPos( lRailIndex );
+                          rTsect2.UVPos( 1-lRail2 ) = rTsectPnt1.UVPos( 1-lRailIndex );
                         }
                       return SM_SUCCESS;
                     }

@@ -360,6 +360,15 @@ impl Brep {
         check(unsafe { ffi::cs_fillet_edges(self.mut_ptr(), raw.as_ptr(), raw.len(), radius, cross_section as u32, continuity, thumbweight) })
     }
 
+    /// Rounds the edges as `fillet_edges` does, a rail that lies past a smooth seam at both ends of
+    /// its edge rolled over onto the face beyond it first: a rim along a strip of round narrower than
+    /// the fillet, which the round then swallows. For a second try where `fillet_edges` fails, on a
+    /// copy of the body as it was before that (a failed fillet does not leave it exactly as it was).
+    pub fn fillet_edges_rolled(&mut self, edges: &[EdgeHandle], radius: f64, cross_section: CrossSection, continuity: u32, thumbweight: f64) -> Result<()> {
+        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        check(unsafe { ffi::cs_fillet_edges_rolled(self.mut_ptr(), raw.as_ptr(), raw.len(), radius, cross_section as u32, continuity, thumbweight) })
+    }
+
     pub fn fillet_edges_per_edge(&mut self, edges: &[EdgeHandle], radii: &[f64], cross_sections: &[CrossSection], continuity: u32, thumbweight: f64) -> Result<()> {
         let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
         // SmFilletSurfaceGeneratorType counts from SM_FSG_UNKNOWN (0): linear 1, circular 2, blend 3,

@@ -5,7 +5,7 @@ repository. `tests/fillets.rs` runs them; every one must give a closed solid.
 
 Each case is `<name>.smb` (a body in SMLib's native binary format, as `Brep::write_to_file` writes
 it with `ascii` false: read back from the text format the body rounds, its UV trim curves rebuilt)
-and `<name>.json` (the operation, the indices of its edges in `Brep::edges()`, the radius, and where
+and `<name>.json` (the operation, `fillet` or `fillet_rolled`, the indices of its edges in `Brep::edges()`, the radius, and where
 given the volume the rounds add).
 
 - **fillet-guess-past-edge-end**: the top and bottom rims of a sleeve and a plate joined by a
@@ -32,6 +32,14 @@ given the volume the rounds add).
   at y = ±20 (4 mm). The fillet of the rim's arcs on the strips touches only the flat top: the
   corners where they meet the rest of the rim found no crossing of the rail with the seam
   (`SmFilletVertex::CalcRailIntEdgeuse`), and SMLib had no rollover onto a tangent face from the
-  start of a fillet. The strips and seams go into the round: 8 faces, the volume that of the
+  start of a fillet. Rounded with `fillet_edges_rolled`, the strips and seams go into the round: 8 faces, the volume that of the
   plain cylinder rounded 4 mm (128802.23 mm³ in SMLib) to 0.1 mm³.
+- **fillet-rollover-strip-and-back**: the top and bottom rims (4 mm) of a holder, a sleeve
+  (r 20.7) and a plate joined by a concave neck (r 12), cut by a box whose long edges are rounded
+  18 mm. The sleeve's rim runs over a 0.7 mm strip of that round, and the neck's rim, which starts
+  past the seam too, rolls back onto the round further on. Rounded with `fillet_edges_rolled`:
+  the solver sorted a rolled-over rail's points by the uv trim curve of the face it left
+  (`SmFilletSolver::CalcFilletGeom`), and the sleeve rim's rails came out as long as the next rim's;
+  the fillet brep was open. 34 faces; the volume the rounds take, 1329.79 mm³, goes with the
+  square of the radius (83.72 at 1 mm, 334.54 at 2).
 
