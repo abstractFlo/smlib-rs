@@ -8,6 +8,10 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-11-30
+
+Based on NVIDIA usd-brep 1.0.2.
+
 ### Added
 
 - `Brep::fillet_edges_rolled` (`SmApiFilletEdgesRolled`): rounds as `fillet_edges` does, a rail
@@ -166,7 +170,8 @@ OpenUSD layer, Python bindings and build tooling, with the changes below.
   reads them instead of crashing the volume.
 - Builds with gcc 15 under `-Werror`.
 
-[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.4...v0.1.5
