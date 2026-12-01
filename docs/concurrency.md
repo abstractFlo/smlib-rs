@@ -20,6 +20,12 @@
   it or take it as a boolean tool only while the building thread runs no `SmApi*` call. Copies of an
   object several threads read (`SmApiBrepCopy`) are taken under a lock of that object. Several
   threads must not read the same object at once (wrong results were measured).
+- **A copy shares nothing with its source.** Objects of different bodies can share an attribute
+  (`SM_AB_REFERENCE`: a shell leaves `SM_AI_SURFACEMAP` on its surfaces, and copies and booleans
+  hand it on), and an attribute's list of its users is not guarded. `SmApiBrepCopy` and the
+  shim's curve copy therefore give the copy an attribute of its own for each shared one
+  (`SmStandaloneCopyScope`), so copies of different bodies may be taken in several threads at
+  once, each under its own body's lock. Checked by the harness's copies of related bodies.
 - **A thread that ends calls `SmApiDeleteContext()`** after every object it built is deleted. Every
   object keeps a pointer to the context that built it (`SmObject::m_cpContext`), so a thread whose
   objects live on in other threads keeps its context until they are gone. The next `SmApi*` call

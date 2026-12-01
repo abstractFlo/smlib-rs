@@ -8,6 +8,16 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- Copies of different bodies taken in several threads at once (`Brep::copy`, `Curve::copy`,
+  `SmApiBrepCopy`) no longer corrupt the heap when the bodies share attributes, as a shell's
+  `SM_AI_SURFACEMAP` attributes are shared by every body built from a copy of it: a copy joined
+  its source's shared attributes as a user, so threads copying related bodies each under their
+  own lock all changed one unguarded list (double frees, crashes in 1 of 5 runs of a large
+  enclosure). A copy now gets its own attribute for each shared one and never touches its
+  source's.
+
 ## [0.1.9] - 2026-12-01
 
 Based on NVIDIA usd-brep 1.0.2.

@@ -1,9 +1,10 @@
 // SM_API in several threads of one process: every operation the smlib crate uses runs in 1 to N threads at
 // once, each thread building its own objects, and each result is compared bit for bit with the
 // same sequence run alone in a fresh thread (volume, area, topology, tessellation). Then bodies
-// crossing threads: one handed on once its builder rests, one taken as a boolean's tool, and
-// copies taken under a lock while the builder keeps working. Built twice by run.sh: against the
-// release libraries (results and speedup) and from source under ThreadSanitizer (data races).
+// crossing threads: one handed on once its builder rests, one taken as a boolean's tool,
+// copies taken under a lock while the builder keeps working, and copies of several bodies that
+// share attributes taken at once. Built twice by run.sh: against the release libraries (results
+// and speedup) and from source under ThreadSanitizer (data races).
 //
 //   harness [--threads 1,2,4,8] [--passes 3]
 //
@@ -845,6 +846,32 @@ SmBrep* copyOf(SmBrep* body)
     return copy;
 }
 
+// A box shelled open at one side, then bodies each made from a copy of the one before (a boss
+// joined): the steps of a model as a kernel keeps them. They share attributes: the shell leaves
+// SM_AI_SURFACEMAP on its surfaces, and each copy and boolean hands them on.
+std::vector<SmBrep*> shelledSteps(int count)
+{
+    SmBrep* body = box(0, 0, 0, 40, 30, 20);
+    SmTArray<SmFace*> faces;
+    body->GetFaces(faces);
+    SmTArray<const SmFace*> open;
+    open.Add(faces[0]);
+    SmBrep* shelled = NULL;
+    SmApiShellBrepFull(body, -2.0, TRUE, TRUE, TRUE, open, shelled);
+    if (shelled != body)
+        delete body;
+    std::vector<SmBrep*> steps = {shelled};
+    for (int index = 1; index < count && steps.back(); ++index)
+    {
+        SmBrep* copy = NULL;
+        SmApiBrepCopy(steps.back(), copy);
+        SmBrep* joined = NULL;
+        combine(SmApiBooleanUnion, copy, cylinder(6.0 + 8.0 * index, 15, 0, 2.5, 18), joined);
+        steps.push_back(joined);
+    }
+    return steps;
+}
+
 // Bodies crossing threads, by the rules of .agents/operations/concurrency.md. A thread whose body
 // lives on in another keeps its context (deleting it would leave the body pointing at freed
 // memory). Returns how many results differ.
@@ -936,7 +963,57 @@ int handOffs(const std::vector<Operation>& sequence, const std::vector<Fingerpri
         std::printf("  copies under a lock: %d results of the builder differ\n", builderWrong);
         wrong += builderWrong;
     }
-    std::printf("hand-offs: a body, a tool, %d copies under a lock while the builder works, %d differ\n", copiers * rounds, wrong);
+
+    // copies of several bodies at once, one thread for each body: the bodies were built from one
+    // another and share attributes, which a copy must not touch (SmStandaloneCopyScope)
+    const int related = 4;
+    std::vector<SmBrep*> steps;
+    std::thread([&] { steps = shelledSteps(related); }).join();
+    std::vector<int> relatedWrong(related, 0);
+    if (steps.size() == static_cast<std::size_t>(related) && steps.back())
+    {
+        std::vector<Fingerprint> cuts;
+        for (int index = 0; index < related; ++index)
+            cuts.push_back(alone(
+                [index] {
+                    std::vector<SmBrep*> own = shelledSteps(related);
+                    SmBrep* copy = NULL;
+                    SmApiBrepCopy(own[index], copy);
+                    for (SmBrep* step : own)
+                        delete step;
+                    return copy;
+                },
+                cutSlot));
+        std::vector<std::thread> copiersOfSteps;
+        for (int index = 0; index < related; ++index)
+            copiersOfSteps.emplace_back([&, index] {
+                for (int round = 0; round < rounds; ++round)
+                {
+                    SmBrep* copy = NULL;
+                    SmApiBrepCopy(steps[index], copy);
+                    if (!(cutSlot(copy) == cuts[index]))
+                        ++relatedWrong[index];
+                }
+                SmApiDeleteContext();
+            });
+        for (std::thread& copier : copiersOfSteps)
+            copier.join();
+    }
+    else
+    {
+        std::printf("  copies of related bodies: the shell or a boolean failed\n");
+        ++relatedWrong[0];
+    }
+    for (SmBrep* step : steps)
+        delete step;
+    for (int index = 0; index < related; ++index)
+        if (relatedWrong[index])
+        {
+            std::printf("  copies of related bodies, body %d: %d of %d results differ\n", index, relatedWrong[index], rounds);
+            wrong += relatedWrong[index];
+        }
+    std::printf("hand-offs: a body, a tool, %d copies under a lock while the builder works, %d copies of %d related bodies at once, %d differ\n",
+                copiers * rounds, related * rounds, related, wrong);
     return wrong;
 }
 

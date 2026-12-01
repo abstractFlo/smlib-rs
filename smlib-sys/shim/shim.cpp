@@ -843,6 +843,8 @@ int cs_curve_copy(const CsCurve* value, CsCurve** result)
 {
     CS_TRY
     SmCurve* copy = nullptr;
+    // a copy shares no attribute with its source, as SmApiBrepCopy's (SmStandaloneCopyScope)
+    SmStandaloneCopyScope standalone;
     CS_CHECK("SmCurve::Copy", asCurve(value)->Copy(*SmApiGetOrCreateContext(), copy));
     *result = reinterpret_cast<CsCurve*>(copy);
     return 0;

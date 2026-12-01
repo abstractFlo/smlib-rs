@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /******************************************************************//**
 * FILE NAME --- SmAttribute.h
@@ -42,6 +43,8 @@
 #define __ATOMIC__
 #include <atomic>
 #endif
+
+#include <unordered_map>
 
 class SmRegion ;
 enum SmBooleanOperationType ;
@@ -610,6 +613,7 @@ NOTES:
 class SM_EXPORT SmAttribute : public SmObject
 {
   friend class SmAObject;
+  friend class SmStandaloneCopyScope;
 protected:
   ULONG                   m_lAttributeID ;  // unique id for each attribute type - not each attribute.
   SmAttributeBehaviorType m_eBehavior ;     // oneof SM_AB_COPY                  - one geom obj per attrib obj   - auto deleted
@@ -796,6 +800,44 @@ protected:
   SM_COMMON(SmAttribute,SmObject,SmAttribute_TYPE);
 
 } ; // end class SmAttribute
+
+/*******************************************************************//**
+PURPOSE: While one is open in a thread, objects copied in that thread take
+    an attribute of their own for each shared attribute (SM_AB_REFERENCE,
+    SM_AB_STANDALONE_REFERENCE) of the objects they are copied from, instead
+    of joining that attribute's users.
+
+NOTES: Added in smlib-rs. A shared attribute keeps the list of its users
+    (m_vUsers) unguarded, and objects of several bodies can share one: a shell
+    (the piecewise merge of SmOffsetExecutive) leaves SM_AI_SURFACEMAP
+    attributes on surfaces, and a body built from a copy of another shares
+    them with it. Copies taken in several
+    threads at once, each of a body of its own under that body's lock, then
+    all changed the same list, and freed or overran its memory.
+
+    Within one scope the copies of the users of one attribute share one new
+    attribute, as their sources share theirs, owned by its users (deleted
+    with the last one, SM_AB_REFERENCE). SmApiBrepCopy opens one around the
+    copy, so a copy never touches an attribute of its source.
+***********************************************************************/
+class SM_EXPORT SmStandaloneCopyScope
+{
+public:
+  SmStandaloneCopyScope() ;
+  ~SmStandaloneCopyScope() ;
+
+  SmStandaloneCopyScope(const SmStandaloneCopyScope &) = delete ;
+  SmStandaloneCopyScope & operator=(const SmStandaloneCopyScope &) = delete ;
+
+  // rtn: the copy's own attribute for crSource in this thread's open scope, made in crContext on
+  //      first use; NULL when no scope is open in this thread
+  static SmAttribute * AttributeFor(const SmAttribute & crSource,   // in : shared attribute of the object copied
+                                    const SmContext   & crContext) ; // in : context of the copy
+
+private:
+  SmStandaloneCopyScope * m_pOuter ;                                        // scope open before this one
+  std::unordered_map<const SmAttribute *, SmAttribute *> m_mOwnAttributes ; // source attribute -> the copy's own
+} ; // end class SmStandaloneCopyScope
 
 /*******************************************************************//**
 PURPOSE: This object is a generic attribute.  It allows reading and

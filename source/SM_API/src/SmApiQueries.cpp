@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 #include "StdAfx.h"
 #include "SmApiQueries.h"
@@ -1047,7 +1048,8 @@ PURPOSE --- Deep-copy a Brep into a fresh handle owned by the SM_API
 
 USAGE NOTES --- Wraps SmBrep's copy constructor.  The result is a
     standalone Brep with independent topology -- mutating it does not
-    affect the source.  Allocated against SmApiGetOrCreateContext() so
+    affect the source.  Shared attributes of the source are not shared
+    with the copy, which gets its own (SmStandaloneCopyScope).  Allocated against SmApiGetOrCreateContext() so
     its lifetime tracks the context, matching every other SM_API
     creator. Surface and curve types are preserved; copying does not
     promote NURBS geometry to analytics.
@@ -1061,13 +1063,18 @@ SmApiStatus SmApiBrepCopy
     if( pBrep == NULL )
         { return SM_ERR_INVALID_INPUT; }
 
-    rpResult = new (*SmApiGetOrCreateContext()) SmBrep(
-        *pBrep, // in : crBrepToCopy: source Brep
-        NULL,   // out: pOptCopyBrepMap: copy-to-source topology map, not requested
-        NULL,   // out: pOptReverseMap: source-to-copy topology map, not requested
-        TRUE,   // NotUsed: bCopyAttributes: currently ignored by the constructor
-        FALSE   // in : bAddAnalytics: FALSE preserves source surface types
-    );
+    {
+        // the copy shares no attribute with its source (smlib-rs): copies of bodies that share
+        // one, taken in several threads at once, would all change its list of users
+        SmStandaloneCopyScope sStandalone;
+        rpResult = new (*SmApiGetOrCreateContext()) SmBrep(
+            *pBrep, // in : crBrepToCopy: source Brep
+            NULL,   // out: pOptCopyBrepMap: copy-to-source topology map, not requested
+            NULL,   // out: pOptReverseMap: source-to-copy topology map, not requested
+            TRUE,   // NotUsed: bCopyAttributes: currently ignored by the constructor
+            FALSE   // in : bAddAnalytics: FALSE preserves source surface types
+        );
+    }
 
     if( rpResult == NULL )
         { return SM_ERR; }

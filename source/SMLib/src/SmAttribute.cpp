@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmAttribute.cpp
@@ -507,8 +508,11 @@ SmBoolean bDebugMe = FALSE ;
       else if (   m_eBehavior == SM_AB_REFERENCE
                || m_eBehavior == SM_AB_STANDALONE_REFERENCE) 
         {
+          // in a standalone copy (SmStandaloneCopyScope) the copy's own shared attribute, else
           // add a reference to this to the ToObj 
-          pToObj->AddAttribute(this);
+          const SmContext * pContext = pToObj->GetContext() ? pToObj->GetContext() : GetContext();
+          SmAttribute     * pOwn     = pContext ? SmStandaloneCopyScope::AttributeFor(*this, *pContext) : NULL;
+          pToObj->AddAttribute(pOwn ? pOwn : this);
         }
     } // end attribute is not yet on pToObj check
 
@@ -521,6 +525,52 @@ SmBoolean bDebugMe = FALSE ;
 #endif // SM_DEBUG_CODE
 
 } // end SmAttribute::Copy
+
+/*******************************************************************//**
+PURPOSE: SmStandaloneCopyScope: the scope open in this thread, if any.
+
+NOTES: Added in smlib-rs.
+***********************************************************************/
+static thread_local SmStandaloneCopyScope * tOpenCopyScope = NULL ;
+
+SmStandaloneCopyScope::SmStandaloneCopyScope()
+ : m_pOuter(tOpenCopyScope)
+{
+  tOpenCopyScope = this ;
+}
+
+SmStandaloneCopyScope::~SmStandaloneCopyScope()
+{
+  tOpenCopyScope = m_pOuter ;
+}
+
+/*******************************************************************//**
+PURPOSE: The copy's own attribute for a shared attribute of the object
+    being copied, made on first use in the open scope.
+
+NOTES: Added in smlib-rs. Reads crSource's id, behavior and value
+    (MakeCopy), never its users. The new attribute is owned by its users
+    (SM_AB_REFERENCE): a standalone reference attribute of the source has an
+    owner of its own, the copy's has none.
+***********************************************************************/
+SmAttribute * SmStandaloneCopyScope::AttributeFor
+  (const SmAttribute & crSource,   // in : shared attribute of the object copied
+   const SmContext   & crContext)  // in : context of the copy
+{
+  SmStandaloneCopyScope * pScope = tOpenCopyScope ;
+  if (!pScope) 
+    { return NULL ; }
+
+  auto sFound = pScope->m_mOwnAttributes.find(&crSource) ;
+  if (sFound != pScope->m_mOwnAttributes.end()) 
+    { return sFound->second ; }
+
+  SmAttribute * pOwn = crSource.MakeCopy(crContext) ;
+  if (pOwn) 
+    { pOwn->m_eBehavior = SM_AB_REFERENCE ; }
+  pScope->m_mOwnAttributes[&crSource] = pOwn ;
+  return pOwn ;
+} // end SmStandaloneCopyScope::AttributeFor
 
 /*******************************************************************//**
 PURPOSE: Default attribute handler for merging two objects.
