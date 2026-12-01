@@ -8,6 +8,10 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-02
+
+Based on NVIDIA usd-brep 1.0.2.
+
 ### Fixed
 
 - Copies of different bodies taken in several threads at once (`Brep::copy`, `Curve::copy`,
@@ -191,7 +195,8 @@ OpenUSD layer, Python bindings and build tooling, with the changes below.
   reads them instead of crashing the volume.
 - Builds with gcc 15 under `-Werror`.
 
-[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.10...HEAD
+[0.1.10]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.6...v0.1.7
