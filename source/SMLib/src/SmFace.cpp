@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmFace.cpp
@@ -18,6 +19,9 @@
 #include <SmTArray.h>
 #include <SmTrimSrfCache.h>
 #include <SmGeomUtility.h>
+#include <algorithm>
+#include <utility>
+#include <vector>
 #include <SmCrvOnSurf.h>
 #include <SmCompositeCurve.h>
 #include <SmIntegrator.h>
@@ -933,6 +937,110 @@ SmStatus SmFace::CalculateBoundingBox
 } // end SmFace::CalculateBoundingBox
 
 /*******************************************************************//**
+PURPOSE: Add a face's own extreme in a direction to a box, where its surface's
+  extreme lies outside the face.
+NOTES: Added in smlib-rs. GlobalPointSolve with SM_SR_ALL finds the surface's global
+  extremes only (SmCoreTypes.h); a face trimmed off its surface's extreme can still
+  reach past its edges at a local extreme of its own. A grid over the face's domain
+  finds the samples that reach past dReach further than their neighbours; from the
+  furthest of those within the face, the solver narrows down to the extreme in the
+  grid cells round each. Returns how far it got.
+***********************************************************************/
+enum SmFaceExtremeFound
+{
+  SM_FEF_NONE,    // no sample within the face reaches past the box
+  SM_FEF_SAMPLED, // samples within the face do, the solver found nothing within it round them
+  SM_FEF_SOLVED   // the solver found the extreme within the face
+};
+
+static SmFaceExtremeFound sm_AddFaceOwnExtreme
+(
+  ULONG                   lGrid,       // in : samples along u and along v
+  const SmFace          * pFace,       // in : the face
+  SmSurface             * pSurface,    // in : its surface
+  const SmExtent2d      & crDomain,    // in : its domain on the surface
+  const SmVector3d      & crDirection, // in : the direction to reach furthest along
+  double                  dReach,      // in : how far along it the box reaches already, and the face's tolerance
+  SmZoneTol3d             sZoneTol3d,  // in : the face's tolerance
+  SmPointClassification & rPtClass,    // i/o: classification to reuse
+  SmExtent3d            & rBox         // i/o: the box
+)
+{
+  const ULONG lTries   = 4;  // peaks within the face to narrow down from
+  const ULONG lClassed = 16; // peaks to classify at most
+  SmSurfaceEval sEval( pSurface );
+  const SmPoint2d sMin = crDomain.GetMin();
+  const SmPoint2d sMax = crDomain.GetMax();
+  const double dStepU = (sMax.x - sMin.x) / (lGrid - 1);
+  const double dStepV = (sMax.y - sMin.y) / (lGrid - 1);
+  auto uvAt = [&]( ULONG iu, ULONG iv ) { return SmPoint2d( sMin.x + dStepU * iu, sMin.y + dStepV * iv ); };
+  std::vector<double> sAlong( lGrid * lGrid );
+  for ( ULONG iu = 0; iu < lGrid; iu++ )
+    {
+      for ( ULONG iv = 0; iv < lGrid; iv++ )
+        {
+          const SmPoint2d sUV = uvAt( iu, iv );
+          sEval.SetUV( sUV.x, sUV.y );
+          const SmPoint3d sPos = sEval.Pos();
+          sAlong[iu * lGrid + iv] = sPos.x * crDirection.x + sPos.y * crDirection.y + sPos.z * crDirection.z;
+        }
+    }
+  // the samples past dReach that no neighbour passes: one or a few for each of the surface's
+  // extremes, so only those are classified
+  std::vector< std::pair<double, ULONG> > sPeaks;
+  for ( ULONG iu = 0; iu < lGrid; iu++ )
+    {
+      for ( ULONG iv = 0; iv < lGrid; iv++ )
+        {
+          const double dAlong = sAlong[iu * lGrid + iv];
+          if ( dAlong <= dReach )
+            { continue; }
+          SmBoolean bPeak = TRUE;
+          for ( ULONG nu = ( iu > 0 ? iu - 1 : 0 ); bPeak && nu <= smos_Min( iu + 1, lGrid - 1 ); nu++ )
+            {
+              for ( ULONG nv = ( iv > 0 ? iv - 1 : 0 ); bPeak && nv <= smos_Min( iv + 1, lGrid - 1 ); nv++ )
+                {
+                  if ( sAlong[nu * lGrid + nv] > dAlong )
+                    { bPeak = FALSE; }
+                }
+            }
+          if ( bPeak )
+            { sPeaks.push_back( std::make_pair( dAlong, iu * lGrid + iv ) ); }
+        }
+    }
+  std::sort( sPeaks.begin(), sPeaks.end(),
+             []( const std::pair<double, ULONG> & a, const std::pair<double, ULONG> & b ) { return a.first > b.first; } );
+  SmFaceExtremeFound eFound = SM_FEF_NONE;
+  ULONG lTried = 0;
+  for ( ULONG k = 0; k < sPeaks.size() && k < lClassed && lTried < lTries; k++ )
+    {
+      const SmPoint2d sUV = uvAt( sPeaks[k].second / lGrid, sPeaks[k].second % lGrid );
+      pFace->PointClassify( sUV, sZoneTol3d, FALSE, TRUE, rPtClass );
+      if ( rPtClass.GetPointClass() == SM_PC_UNKNOWN )
+        { continue; }
+      lTried++;
+      if ( eFound == SM_FEF_NONE )
+        { eFound = SM_FEF_SAMPLED; }
+      sEval.SetUV( sUV.x, sUV.y );
+      rBox.AddPoint3d( sEval.Pos() );
+      const SmExtent2d sCells( smos_Max( sMin.x, sUV.x - dStepU ), smos_Max( sMin.y, sUV.y - dStepV ),
+                               smos_Min( sMax.x, sUV.x + dStepU ), smos_Min( sMax.y, sUV.y + dStepV ) );
+      SmSolutionArray sSolutions;
+      if ( pSurface->GlobalPointSolve( sCells, SM_SO_3D_SIGNED_DIRECTED_MAXIMIZE, crDirection, SM_EFF_ZERO_SQRT,
+                                       NULL, SM_SR_ALL, sSolutions ) != SM_SUCCESS )
+        { continue; }
+      for ( ULONG j = 0; j < sSolutions.GetSize(); j++ )
+        {
+          sEval.SetUV( sSolutions[j].m_vStart[0], sSolutions[j].m_vStart[1] );
+          pFace->PointClassify( sEval.GetUV(), sZoneTol3d, FALSE, TRUE, rPtClass );
+          if ( rPtClass.GetPointClass() != SM_PC_UNKNOWN )
+            { rBox.AddPoint3d( sEval.Pos() ); eFound = SM_FEF_SOLVED; }
+        }
+    }
+  return eFound;
+} // end sm_AddFaceOwnExtreme
+
+/*******************************************************************//**
 PURPOSE: Calculate a more precise normal axis aligned bounding box of the Face.
 
 NOTES: The returned BBox is the union of
@@ -1041,15 +1149,12 @@ SmBoolean bDebugMe=FALSE;
   SmPointClassification sPtClass(sFaceZoneTol3d, GetContext()) ;  // should be sEval UVPointZoneTol3d
   sSurfBBox.Init();
 
-  SmVector3d sDirVec( 1, 0, 0 );  // +/- x
-
-  ULONG idx;
-  for ( idx = 0; idx < 3; idx++ )
+  // the six directions: +x, -x, +y, -y, +z, -z
+  for ( ULONG idx = 0; idx < 6; idx++ )
     {
-      if ( idx == 1 ) sDirVec.Set( 0, 1, 0 );  // +/- y
-      if ( idx == 2 ) sDirVec.Set( 0, 0, 1 );  // +/- z
+      SmVector3d sDirVec( 0, 0, 0 );
+      sDirVec[idx / 2] = ( idx % 2 == 0 ) ? 1.0 : -1.0;
 
-      // Positive direction:
       pSurface->GlobalPointSolve(m_vUVDomain,
                                  SM_SO_3D_SIGNED_DIRECTED_MAXIMIZE,
                                  sDirVec,
@@ -1058,33 +1163,33 @@ SmBoolean bDebugMe=FALSE;
                                  SM_SR_ALL,
                                  sSolutions) ;
 
+      ULONG lWithin = 0;
+      double dFurthest = -SM_BIG_DOUBLE;
       for ( j = 0; j < sSolutions.GetSize(); j++ )
         {
           sEval.SetUV( sSolutions[j].m_vStart[0], sSolutions[j].m_vStart[1] );
+          const SmPoint3d sPos = sEval.Pos();
+          dFurthest = smos_Max( dFurthest, sPos.x * sDirVec.x + sPos.y * sDirVec.y + sPos.z * sDirVec.z );
           PointClassify( sEval.GetUV(), sFaceZoneTol3d, FALSE, TRUE, sPtClass );
           if ( sPtClass.GetPointClass() != SM_PC_UNKNOWN )
-            { sSurfBBox.AddPoint3d( sEval.Pos() ); }
+            { sSurfBBox.AddPoint3d( sPos ); lWithin++; }
         }
 
-      // Negative direction:
-      sDirVec = -sDirVec;
-
-      pSurface->GlobalPointSolve(m_vUVDomain, 
-                                 SM_SO_3D_SIGNED_DIRECTED_MAXIMIZE,
-                                 sDirVec,
-                                 SM_EFF_ZERO_SQRT,
-                                 NULL,
-                                 SM_SR_ALL,
-                                 sSolutions);
-
-      for ( j = 0; j < sSolutions.GetSize(); j++ )
+      // smlib-rs: the surface's extreme lies outside the face, further than the face's edges
+      // reach by more than its tolerance: look for the face's own
+      if ( lWithin == 0 && sSolutions.GetSize() > 0 )
         {
-          sEval.SetUV( sSolutions[j].m_vStart[0], sSolutions[j].m_vStart[1] );
-          PointClassify( sEval.GetUV(), sFaceZoneTol3d, FALSE, TRUE, sPtClass );
-          if ( sPtClass.GetPointClass() != SM_PC_UNKNOWN )
-            { sSurfBBox.AddPoint3d( sEval.Pos() ); }
+          SmExtent3d sSoFar;
+          sFaceBBox.Union( sSurfBBox, sSoFar );
+          const double dReach = ( ( idx % 2 == 0 ) ? sSoFar.GetMax()[idx / 2] : -sSoFar.GetMin()[idx / 2] ) + sFaceZoneTol3d.val;
+          // a coarse grid first: mostly the face's extreme is on its edges and nothing within
+          // it reaches further; a fine one where the coarse one found the face reaching further
+          // but could not narrow it down
+          if ( dFurthest > dReach
+               && sm_AddFaceOwnExtreme( 9, this, pSurface, m_vUVDomain, sDirVec, dReach, sFaceZoneTol3d, sPtClass, sSurfBBox ) == SM_FEF_SAMPLED )
+            { sm_AddFaceOwnExtreme( 33, this, pSurface, m_vUVDomain, sDirVec, dReach, sFaceZoneTol3d, sPtClass, sSurfBBox ); }
         }
-    } // end for on x, y, z directions
+    } // end for on the six directions
 
     sFaceBBox.Union( sSurfBBox, sFaceBBox );
 

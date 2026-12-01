@@ -8,6 +8,13 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- A face's tight bounding box (`Face::bounding_box(true)`, and so a body's) reaches the face's own
+  furthest point where its surface's furthest point lies outside the face: the surface's global
+  extreme was the only one looked for, and when the face's trim left it out, the box stopped at
+  the face's edges (an imported freeform shell: 1.7 mm short).
+
 ## [0.1.8] - 2026-11-30
 
 Based on NVIDIA usd-brep 1.0.2.
