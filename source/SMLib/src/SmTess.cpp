@@ -8543,6 +8543,16 @@ static SmBoolean IsCollinear (double angleDeg)
     return smos_Fabs (angleDeg) < angleEps || smos_Fabs (180 - angleDeg) < angleEps || smos_Fabs (360 - angleDeg) < angleEps;
 }
 
+// Reversed ear test of the ear clipping.  Only a corner that is nearly straight in UV (angle above
+// sm_dReversedEarMinUVAngleDeg) is tested.  Its triangle counts as reversed when the cosine between the
+// triangle normal and the surface normal is below sm_dReversedEarMaxCos; the small margin below zero keeps
+// a triangle that is perpendicular to the normal within rounding from being penalized.  The penalty puts
+// the ear behind every regular one (angle scores, a few subdivisions at 1000 each) and far below BAD_SCORE,
+// so that it is taken only when nothing else is left.
+static const double sm_dReversedEarMinUVAngleDeg = 150.0 ;
+static const double sm_dReversedEarMaxCos        = -0.05 ;
+static const ULONG  sm_lReversedEarPenalty       = 10000 ;
+
 /*******************************************************************//**
 PURPOSE: For Debug only - pretty print corner scores and histories
          from SmTess::TriangulateFace()
@@ -9999,6 +10009,44 @@ label_TryAgain:
                   // Smaller angle better score.
                   lScore += (ULONG)((1.0 - sScoreParameters[lActParameters].dWt3d) * smos_Ceil(dAngDeg2d) +
                                     sScoreParameters[lActParameters].dWt3d * smos_Ceil(dAngDeg3d));
+
+                  // An ear whose triangle is oriented against the surface: at a corner that is nearly straight in
+                  // UV (three consecutive points of a boundary curve) the UV triangle is a thin positive sliver,
+                  // but in 3D the middle point lies on the other side of the chord, so the triangle's normal
+                  // points into the body and the facet renders inside out (a dark sliver along the edge). The
+                  // corner angles cannot tell, they are measured from surface derivatives, so test the triangle
+                  // itself against the surface normal at its centroid and score such an ear far behind every
+                  // regular one; it is taken only when nothing else is left. Only corners that are nearly
+                  // straight in UV are tested: on a strip narrower than the sag of its chords the zigzag
+                  // triangles between the two rims are reversed as well (sharp UV corners), there is no better
+                  // triangle for them, and scoring them away makes fans of long triangles along the strip.
+                  if (lScore < BAD_SCORE && dAngDeg2d > sm_dReversedEarMinUVAngleDeg && pPolyFace->GetOKBackPtrs() && pOriginalFace->GetSurface())
+                  {
+                      SmPoint3d const &sUV0 = pVCW_Vertex->GetPoint();
+                      SmPoint3d const &sUV1 = pV0Edge->GetStartPolyVertex()->GetPoint();
+                      SmPoint3d const &sUV2 = pVCCW_Vertex->GetPoint();
+                      SmPoint2d sUVa(sUV0.x, sUV0.y), sUVb(sUV1.x, sUV1.y), sUVc(sUV2.x, sUV2.y);
+                      SmPoint2d sUVm((sUV0.x + sUV1.x + sUV2.x) / 3.0, (sUV0.y + sUV1.y + sUV2.y) / 3.0);
+                      SmPoint3d sPa, sPb, sPc, sSurfNormal;
+                      if (   SM_SUCCESS == pOriginalFace->GetSurface()->EvaluatePoint(sUVa, sPa)
+                          && SM_SUCCESS == pOriginalFace->GetSurface()->EvaluatePoint(sUVb, sPb)
+                          && SM_SUCCESS == pOriginalFace->GetSurface()->EvaluatePoint(sUVc, sPc)
+                          && SM_SUCCESS == pOriginalFace->GetSurface()->EvaluateNormal(sUVm, TRUE, TRUE, sSurfNormal))
+                      {
+                          SmVector3d sE1 = sPb - sPa, sE2 = sPc - sPa;
+                          SmVector3d sTriNormal = sE1 * sE2;
+                          double const dTwiceArea = sTriNormal.Length();
+                          double const dNormalLength = sSurfNormal.Length();
+                          if (dTwiceArea > 0.0 && dNormalLength > 0.0)
+                          {
+                              double const dCos = sTriNormal.Dot(sSurfNormal) / (dTwiceArea * dNormalLength);
+                              if (dCos < sm_dReversedEarMaxCos)
+                              {
+                                  lScore += sm_lReversedEarPenalty;
+                              }
+                          }
+                      }
+                  }
 
 #ifdef SM_USE_TESS_DEGREE
                   {

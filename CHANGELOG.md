@@ -21,6 +21,9 @@ NVIDIA's its SMLib is based on.
   straight line in uv on such a face is an arc in space (a 292 mm² ring came out as 8310 mm² of
   triangles at chord 0.1). Such an edge is now split until it keeps the chord height and angle
   tolerances.
+- Fewer dark slivers along curved edges: a triangle of three neighbouring points of a curved
+  edge, nearly straight in uv but bowing the other way in space, was the cheapest triangle the
+  mesher could cut off and faced into the body. It is now taken only when no other is left.
 
 ## [0.1.10] - 2026-12-02
 
