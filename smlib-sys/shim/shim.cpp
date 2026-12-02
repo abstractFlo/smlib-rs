@@ -473,7 +473,10 @@ int cs_face_normal_at_uv(const CsFace* value, double u, double v, int outward, d
     {
         SmBrep* owner = target->GetBrep();
         SmFaceuse* upward = target->GetUpwardFaceuse();
-        if (owner && upward && upward->GetShell() && owner->GetInfiniteRegion() != upward->GetShell()->GetRegion())
+        // the upward faceuse lies on the side the surface normal points to: outward when its region is
+        // a void (the infinite region or a cavity), inward when it is the part's inside
+        const SmRegion* region = (owner && upward && upward->GetShell()) ? upward->GetShell()->GetRegion() : nullptr;
+        if (region && region != owner->GetInfiniteRegion() && region->IsVoid() != TRUE)
             normal *= -1.0;
     }
     put(normal, out);

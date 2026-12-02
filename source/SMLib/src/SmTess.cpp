@@ -1608,6 +1608,18 @@ SmStatus sms_FillGapUVWithPolyEdge
 
 } // end sms_FillGapUVWithPolyEdge
 
+// TRUE when the straight UV segment between two UV points of one vertex leaves the vertex in 3D, i.e. when
+// the points are two copies of the vertex across the seam of a periodic surface rather than two points of a
+// pole (or the same point). Used by SmTess::MakePolygon on edgeuses without a UV trim curve.
+static SmBoolean sms_UVJumpCrossesSurface(const SmSurface * pSurface, const SmPoint3d & crUV0, const SmPoint3d & crUV1, double dTolerance)
+{
+  SmPoint3d sP0, sPM;
+  if (   SM_SUCCESS != pSurface->EvaluatePoint(SmPoint2d(crUV0.x, crUV0.y), sP0)
+      || SM_SUCCESS != pSurface->EvaluatePoint(SmPoint2d((crUV0.x + crUV1.x) / 2.0, (crUV0.y + crUV1.y) / 2.0), sPM))
+    { return FALSE ; }
+  return (sP0.DistanceBetween(sPM) > 100.0 * dTolerance) ? TRUE : FALSE ;
+}
+
 /*******************************************************************//**
 PURPOSE: Make a PolyBrep (with 1 PolyFace) that approximates
          pFace->pLoop->pEdge->UVTrimCurves with UVSpace PolyEdges.
@@ -1964,6 +1976,29 @@ SmStatus SmTess::MakePolygon
               {
                   SER(pEdgeuse->NormalizedEvaluate(0.0, TRUE, sStartUV)); // TRUE = UV Eval, FALSE = 3d Eval
                   SER(pEdgeuse->NormalizedEvaluate(1.0, TRUE, sEndUV)); // TRUE = UV Eval, FALSE = 3d Eval
+              }
+              else
+              {
+                  // An edgeuse without a UV trim curve (a piece of a seam edge whose split lost it): its
+                  // vertexuse UV points may lie on the other side of the period, as a vertex on the seam of
+                  // a periodic surface has a UV point for each side. The loop is the reference then: the
+                  // piece starts where the previous one ended and ends where the UV trim curve of the next
+                  // edgeuse starts. Trusting the vertexuse point adds a filler polyedge across the whole
+                  // period and the polygon folds. Only a jump that crosses the surface in 3D is replaced: at
+                  // a pole the jump is a point in 3D, and its filler along the pole is needed.
+                  SmEdgeuse* pNextEdgeuse = sEdgeuses[(jj + 1) % lNumEdgeuses];
+                  if (jj > 0 && pStartVertex == pPrevEndVertex
+                      && sms_UVJumpCrossesSurface(pSurface, sPrevEndUV, sStartUV, dTolerance))
+                  {
+                      sStartUV = sPrevEndUV;
+                  }
+                  SmPoint3d sNextStartUV;
+                  if (pNextEdgeuse->GetUVTrimCurve() && pNextEdgeuse->GetVertexuse()->GetVertex() == pEndVertex
+                      && SM_SUCCESS == pNextEdgeuse->NormalizedEvaluate(0.0, TRUE, sNextStartUV)
+                      && sms_UVJumpCrossesSurface(pSurface, sEndUV, sNextStartUV, dTolerance))
+                  {
+                      sEndUV = sNextStartUV;
+                  }
               }
 
 #ifdef SM_DEBUG_CODE
@@ -3737,6 +3772,72 @@ SmStatus SmTess::CheckAgainstSurfaceCache
             }
 
           //  }
+        }
+    }
+
+  // Interior segments: the surface image of a straight UV segment can bend away from the 3D chord
+  // between its end points even where the surface itself is flat, because the parameterization is
+  // curved (a cone with a semi-angle near 90 degrees is a plane in polar parameters: a UV segment
+  // along u is an arc, its 3D chord a secant). The cache tree, which only follows the surface
+  // curvature, does not subdivide there, so a long interior segment turns into a triangle edge that
+  // leaves the UV path by the sagitta of the arc and can cross the trim boundary in 3D.
+  // Measure the deviation at the segment midpoint and the turning angle of the two half chords,
+  // and request the subdivision count that brings them within the surface tessellation tolerances.
+  // (Skipped when the caller only asks whether there is a split and the cache tree already found one.)
+  if(bIsInteriorEdge && pTessCache->m_cpSurface && !(bFirstSplitOnly && rlNumberSubdivisions > 0))
+    {
+      double dChordTol = m_rSurfaceTess.m_dChordHeight ;
+      double dAngTol   = m_rSurfaceTess.m_dAngTolDeg ;
+
+      if(dChordTol > 0.0 || dAngTol > 0.0)
+        {
+          const SmSurface * cpSurf = pTessCache->m_cpSurface ;
+          SmPoint2d sUV0(crStartPoint.x, crStartPoint.y) ;
+          SmPoint2d sUV1(crEndPoint.x,   crEndPoint.y) ;
+          SmPoint2d sUVM = (sUV0 + sUV1) / 2.0 ;
+          SmPoint3d sP0, sP1, sPM ;
+
+          if(   cpSurf->EvaluatePoint(sUV0, sP0) == SM_SUCCESS
+             && cpSurf->EvaluatePoint(sUV1, sP1) == SM_SUCCESS
+             && cpSurf->EvaluatePoint(sUVM, sPM) == SM_SUCCESS)
+            {
+              ULONG lPieces = 1 ;
+
+              // sagitta of the surface image against the 3D chord; it shrinks with the square of the piece length
+              if(dChordTol > 0.0)
+                {
+                  SmPoint3d sChordMid = (sP0 + sP1) / 2.0 ;
+                  double    dSagitta  = sPM.DistanceBetween(sChordMid) ;
+                  if(dSagitta > dChordTol)
+                    {
+                      ULONG lNeed = (ULONG)smos_Ceil(smos_Sqrt(dSagitta / dChordTol)) ;
+                      if(lNeed > lPieces) { lPieces = lNeed ; }
+                    }
+                }
+
+              // turning angle between the two half chords; it shrinks linearly with the piece length
+              if(dAngTol > 0.0)
+                {
+                  SmVector3d sHalf0 = sPM - sP0 ;
+                  SmVector3d sHalf1 = sP1 - sPM ;
+                  double     dAngRad = 0.0 ;
+                  if(   sHalf0.Length() > SM_EFF_ZERO
+                     && sHalf1.Length() > SM_EFF_ZERO
+                     && sHalf0.AngleBetween(sHalf1, dAngRad) == SM_SUCCESS)
+                    {
+                      double dAngDeg = SM_RAD2DEG(dAngRad) ;
+                      if(dAngDeg > dAngTol)
+                        {
+                          ULONG lNeed = (ULONG)smos_Ceil(dAngDeg / dAngTol) ;
+                          if(lNeed > lPieces) { lPieces = lNeed ; }
+                        }
+                    }
+                }
+
+              // pieces - 1 splits
+              if(lPieces > 1 && lPieces - 1 > rlNumberSubdivisions)
+                { rlNumberSubdivisions = lPieces - 1 ; }
+            }
         }
     }
 
@@ -6571,7 +6672,13 @@ SmStatus SmTess::OutputToPolyBrep
   SmPolyBrep     * pFPB_PolyBrep = (pSC != NULL) ? pSC->mTS_pPolyBrep : NULL ;
   SmFaceuse      * pFU           = pFace->GetUpwardFaceuse();
   double           dTolerance    = pFace->GetBrep()->GetTolerance();
-  SmBoolean        bReverse      = (pFU->GetShell()->GetRegion() != pFace->GetBrep()->GetInfiniteRegion() ) ? TRUE : FALSE;
+  // The upward faceuse (on the side the surface normal points to) lies in the region its normal points into: the
+  // triangles follow the surface normal when that region is a void (the infinite region, or a cavity inside the
+  // part), and are wound the other way when it is the part's inside. Testing for the infinite region alone wound
+  // the faces of a cavity inside out once a reflection had swapped their faceuses. A region whose void flag is
+  // UNSURE counts as the inside, as every region but the infinite one did before.
+  const SmRegion * pFURegion     = pFU->GetShell()->GetRegion();
+  SmBoolean        bReverse      = (pFURegion == pFace->GetBrep()->GetInfiniteRegion() || pFURegion->IsVoid() == TRUE) ? FALSE : TRUE;
 
   // increment and lock an unlocked mark
   SmNewMarkAndLock sMarkLock( pFace->GetContext(), SM_MT_ALLMARKS) ; // increment and lock any unlocked mark
@@ -7289,7 +7396,8 @@ SmStatus SmTess::OutputFacePolygons
   // locals
   SmSurface      * pSurf           = pFace->GetSurface();
   SmFaceuse      * pFU             = pFace->GetUpwardFaceuse();
-  SmBoolean        bReverse        = (pFU->GetShell()->GetRegion() != pFace->GetBrep()->GetInfiniteRegion() ) ? TRUE : FALSE;
+  const SmRegion * pFURegion       = pFU->GetShell()->GetRegion();
+  SmBoolean        bReverse        = (pFURegion == pFace->GetBrep()->GetInfiniteRegion() || pFURegion->IsVoid() == TRUE) ? FALSE : TRUE; // see SmTess::OutputToPolyBrep
   ULONG            lIndexCnt       = 0 ;
   //SmExtent3d       sFaceBBox ;
   //pFace->CalculateBoundingBox(sFaceBBox) ;
@@ -8470,6 +8578,16 @@ static SmBoolean IsCollinear (double angleDeg)
     return smos_Fabs (angleDeg) < angleEps || smos_Fabs (180 - angleDeg) < angleEps || smos_Fabs (360 - angleDeg) < angleEps;
 }
 
+// Reversed ear test of the ear clipping.  Only a corner that is nearly straight in UV (angle above
+// sm_dReversedEarMinUVAngleDeg) is tested.  Its triangle counts as reversed when the cosine between the
+// triangle normal and the surface normal is below sm_dReversedEarMaxCos; the small margin below zero keeps
+// a triangle that is perpendicular to the normal within rounding from being penalized.  The penalty puts
+// the ear behind every regular one (angle scores, a few subdivisions at 1000 each) and far below BAD_SCORE,
+// so that it is taken only when nothing else is left.
+static const double sm_dReversedEarMinUVAngleDeg = 150.0 ;
+static const double sm_dReversedEarMaxCos        = -0.05 ;
+static const ULONG  sm_lReversedEarPenalty       = 10000 ;
+
 /*******************************************************************//**
 PURPOSE: For Debug only - pretty print corner scores and histories
          from SmTess::TriangulateFace()
@@ -8491,6 +8609,16 @@ NOTES: score ==  (bInsideVertices) ? BAD_SCORE
 #define SM_SCORE_RESET_2         (1 << 7)  // score reset to 0
 
 #define SM_SCORE_ITER_INC        (1 << 8)  // must be bigger than all other score values
+
+// Sliver penalty of the ear clipping.  A corner counts as a sliver in 3D from sm_dSliverCornerAngleDeg on,
+// but only when its UV angle is at least sm_dSliverAngleDeficitDeg smaller, i.e. when the parameterization
+// hides the sliver.  The penalty is the cost of one subdivision (1000, as for SM_SCORE_SUBDIVISIONS) per
+// started sm_dSliverPenaltyStepDeg above the sliver angle, so it outweighs every angle score (at most 360)
+// and stays far below BAD_SCORE.
+static const double sm_dSliverCornerAngleDeg  = 150.0 ;
+static const double sm_dSliverAngleDeficitDeg = 30.0 ;
+static const double sm_dSliverPenaltyStepDeg  = 10.0 ;
+static const ULONG  sm_lSliverPenaltyPerStep  = 1000 ;
 
 /*******************************************************************//**
 PURPOSE:
@@ -8924,6 +9052,31 @@ Here is how this works:
   NOTE-To improve quality measure edge length relative to quad size
   and find best corner to cut for optimal tessellation.
 ***********************************************************************/
+// TRUE when the UV polygon given by the start points of its PolyEdges encloses an area that is worth a mesh: its
+// signed area (shoelace) is more than 1e-3 of the square of its perimeter, i.e. it is not slimmer than about 250 : 1.
+// Used by TriangulateSingleFace to decide whether a polygon that has no ear left in any parameter set gets a full
+// rescore: a sliver polygon (e.g. the remainder of a degenerate loop whose UV curves all run along one boundary of the
+// surface) has nothing to mesh, and triangulating it anyway only adds triangles of arbitrary orientation.
+// Smallest share of the square of its perimeter that the area of a UV polygon must have to be worth a rescore.
+// For a strip of length a and width b the share is about b / (4 a), so 1e-3 is a strip 250 times longer than wide.
+static const double sm_dMinPolygonAreaShare = 1.0e-3 ;
+static SmBoolean sm_IsPolygonWorthRescoring(const SmTArray<SmPolyEdge*> & rPolyFaceEdges)
+{
+  ULONG lNum = rPolyFaceEdges.GetSize() ;
+  if (lNum < 3) { return FALSE ; }
+  double dArea2 = 0.0, dPerimeter = 0.0 ;
+  SmPoint3d sPrev = rPolyFaceEdges[lNum - 1]->GetStartPoint() ;
+  for (ULONG ii = 0 ; ii < lNum ; ii++)
+    {
+      SmPoint3d sCur = rPolyFaceEdges[ii]->GetStartPoint() ;
+      dArea2 += sPrev.x * sCur.y - sCur.x * sPrev.y ;
+      dPerimeter += smos_Sqrt((sCur.x - sPrev.x) * (sCur.x - sPrev.x) + (sCur.y - sPrev.y) * (sCur.y - sPrev.y)) ;
+      sPrev = sCur ;
+    }
+  if (dPerimeter <= 0.0) { return FALSE ; }
+  return (0.5 * smos_Fabs(dArea2) > sm_dMinPolygonAreaShare * dPerimeter * dPerimeter) ? TRUE : FALSE ;
+}
+
 SmStatus SmTess::TriangulateSingleFace
  (SmTArray<SmPolyFace*> & rPolyFaceStack,        // i/o: Top member gets triangulated,
                                                  //      MakeManifoldEdge() generated children get added to stack.
@@ -9695,6 +9848,10 @@ SmStatus SmTess::TriangulateSingleFace
 
   const ULONG lNumParameters = ((sizeof(sScoreParameters))/(sizeof(sScoreParameters[0]))) ;
   ULONG       lActParameters = 0;
+  // Polygon size at the last computation of every corner's score (the first iteration scores every corner, the
+  // switch to the next parameter set resets every score): used below to decide whether a stuck polygon deserves
+  // a full rescore before the triangulation gives up on it.
+  ULONG       lNumEdgesAtFullRescore = sPolyFaceEdges.GetSize() ;
 
   // End Setup Experiment to make corner Score a weighted sum of 2d and 3d angles - used to only be 2d angles
 
@@ -9926,6 +10083,58 @@ label_TryAgain:
                   // Smaller angle better score.
                   lScore += (ULONG)((1.0 - sScoreParameters[lActParameters].dWt3d) * smos_Ceil(dAngDeg2d) +
                                     sScoreParameters[lActParameters].dWt3d * smos_Ceil(dAngDeg3d));
+
+                  // A corner that looks fine in UV but is a sliver in 3D (3d corner angle above 150 degrees) comes
+                  // from an anisotropic parameterization: on a thin band of a surface of revolution the UV
+                  // rectangle is a few units long and a fraction of a unit wide while in 3D it is hundreds of
+                  // times longer than wide. The UV angle then favours ears whose third edge runs along the band
+                  // (a chord across the ring in 3D) over the well shaped triangle across the band, and since the
+                  // remaining corners along the band are collinear in UV the fan grows over the whole band.
+                  // Penalize such corners like extra subdivisions so that the triangle across the band wins.
+                  // Only corners whose UV angle misrepresents the 3D angle by more than 30 degrees are
+                  // penalized: a sliver that is a sliver in UV as well (a corner of a nearly straight boundary
+                  // polyline) is scored by its angle as before, otherwise a far corner with a fan of long
+                  // triangles would be preferred over the harmless flat ear.
+                  if(dAngDeg3d > sm_dSliverCornerAngleDeg && dAngDeg3d - dAngDeg2d > sm_dSliverAngleDeficitDeg)
+                    { lScore += sm_lSliverPenaltyPerStep * (ULONG)smos_Ceil((dAngDeg3d - sm_dSliverCornerAngleDeg) / sm_dSliverPenaltyStepDeg) ; }
+
+                  // An ear whose triangle is oriented against the surface: at a corner that is nearly straight in
+                  // UV (three consecutive points of a boundary curve) the UV triangle is a thin positive sliver,
+                  // but in 3D the middle point lies on the other side of the chord, so the triangle's normal
+                  // points into the body and the facet renders inside out (a dark sliver along the edge). The
+                  // corner angles cannot tell, they are measured from surface derivatives, so test the triangle
+                  // itself against the surface normal at its centroid and score such an ear far behind every
+                  // regular one; it is taken only when nothing else is left. Only corners that are nearly
+                  // straight in UV are tested: on a strip narrower than the sag of its chords the zigzag
+                  // triangles between the two rims are reversed as well (sharp UV corners), there is no better
+                  // triangle for them, and scoring them away makes fans of long triangles along the strip.
+                  if (lScore < BAD_SCORE && dAngDeg2d > sm_dReversedEarMinUVAngleDeg && pPolyFace->GetOKBackPtrs() && pOriginalFace->GetSurface())
+                  {
+                      SmPoint3d const &sUV0 = pVCW_Vertex->GetPoint();
+                      SmPoint3d const &sUV1 = pV0Edge->GetStartPolyVertex()->GetPoint();
+                      SmPoint3d const &sUV2 = pVCCW_Vertex->GetPoint();
+                      SmPoint2d sUVa(sUV0.x, sUV0.y), sUVb(sUV1.x, sUV1.y), sUVc(sUV2.x, sUV2.y);
+                      SmPoint2d sUVm((sUV0.x + sUV1.x + sUV2.x) / 3.0, (sUV0.y + sUV1.y + sUV2.y) / 3.0);
+                      SmPoint3d sPa, sPb, sPc, sSurfNormal;
+                      if (   SM_SUCCESS == pOriginalFace->GetSurface()->EvaluatePoint(sUVa, sPa)
+                          && SM_SUCCESS == pOriginalFace->GetSurface()->EvaluatePoint(sUVb, sPb)
+                          && SM_SUCCESS == pOriginalFace->GetSurface()->EvaluatePoint(sUVc, sPc)
+                          && SM_SUCCESS == pOriginalFace->GetSurface()->EvaluateNormal(sUVm, TRUE, TRUE, sSurfNormal))
+                      {
+                          SmVector3d sE1 = sPb - sPa, sE2 = sPc - sPa;
+                          SmVector3d sTriNormal = sE1 * sE2;
+                          double const dTwiceArea = sTriNormal.Length();
+                          double const dNormalLength = sSurfNormal.Length();
+                          if (dTwiceArea > 0.0 && dNormalLength > 0.0)
+                          {
+                              double const dCos = sTriNormal.Dot(sSurfNormal) / (dTwiceArea * dNormalLength);
+                              if (dCos < sm_dReversedEarMaxCos)
+                              {
+                                  lScore += sm_lReversedEarPenalty;
+                              }
+                          }
+                      }
+                  }
 
 #ifdef SM_USE_TESS_DEGREE
                   {
@@ -10190,6 +10399,20 @@ label_TryAgain:
                   if ( lActParameters < lNumParameters - 1 )
                     {
                       ++lActParameters;
+                      lNumEdgesAtFullRescore = lNumEdges;
+                      goto label_TryAgain;    // <=== HEADS UP - A GOTO JUMP
+                    }
+                  else if ( lNumEdges < lNumEdgesAtFullRescore && sm_IsPolygonWorthRescoring(sPolyFaceEdges) )
+                    {
+                      // The scores are cached and only the corners next to a split-off triangle are recomputed, but a
+                      // corner scored BAD because its triangle contained other polygon vertices stays BAD after those
+                      // vertices have been split off as ears of their own: with every parameter set exhausted the
+                      // polygon would be dropped here (a hole in the mesh) although it has valid ears again. Since
+                      // the polygon has lost vertices since every corner was scored, score all corners again, from
+                      // the first parameter set; the polygon size guard makes this a single retry per size. A sliver
+                      // polygon (see sm_IsPolygonWorthRescoring) is left as before: it has no area worth a mesh.
+                      lActParameters = 0;
+                      lNumEdgesAtFullRescore = lNumEdges;
                       goto label_TryAgain;    // <=== HEADS UP - A GOTO JUMP
                     }
                   else

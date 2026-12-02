@@ -8,6 +8,50 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- A mirrored body with a cavity inside (scaled by -1, as a mirror is made) meshes its cavity the
+  right way round, and `Face::outward_normal_at_uv` points out of the material on the cavity's
+  faces: both took "not the infinite region" for the body's inside, which the reflection made
+  true of the cavity, so its triangles were wound inside out (a mesh volume of 8.79 for a body of
+  7.21). They now go by whether the region is a void (usd-brep issue #68).
+- A face whose surface is flat but whose parameters are curved (a cone almost as flat as a
+  plane, as importers make annular faces) no longer meshes as fans of long folded triangles
+  across its rim: a triangle edge inside a face was only split where the surface curves, and a
+  straight line in uv on such a face is an arc in space (a 292 mm² ring came out as 8310 mm² of
+  triangles at chord 0.1). Such an edge is now split until it keeps the chord height and angle
+  tolerances (usd-brep issue #52).
+- Fewer dark slivers along curved edges: a triangle of three neighbouring points of a curved
+  edge, nearly straight in uv but bowing the other way in space, was the cheapest triangle the
+  mesher could cut off and faced into the body. It is now taken only when no other is left
+  (usd-brep issue #56).
+- A thin band of a surface of revolution (a chamfer or ring stretched far along its
+  parameters) no longer prefers triangles along the band, slivers in space whose uv angle looks
+  harmless, which could grow into a fan of chords across the ring (usd-brep issue #53); with the
+  previous fix it leaves no reversed triangle on such a ring.
+- A surface that is just over the chord height only across its diagonal is now refined in the
+  direction that carries the deviation, not in the one longer in space: a thin ring of
+  revolution was cut into ever narrower slices round its circumference, gave one rim four times
+  the points of the other, and could be meshed as a fan across the ring (usd-brep issue #55). A
+  chamfer ring of an imported part now meshes with 768 triangles instead of 2808 at chord 0.1,
+  angle 15, and nearer its area.
+- Where the 3D lengths of a surface patch still choose its split direction, they are compared
+  as lengths: the test weighed squared derivatives by plain parameter ranges, so a patch whose
+  ranges differ was split in the wrong direction. No mesh of our test bodies changes.
+- A piece of a seam edge that lost its uv curve when the mesher split it is placed on the side
+  of the seam its neighbours are on, so it can no longer add a strip across the whole face and a
+  triangle through the body (usd-brep issue #54; not seen on our tessellation path, where such
+  pieces keep their curves).
+- The mesher no longer leaves a hole where it gave up on the rest of a face whose corners it had
+  last judged while other points still lay inside their triangles: it judges them all again
+  before giving up (usd-brep issue #57, a face whose loop crosses itself; not seen on our
+  tessellation path).
+- Trimming a uv curve (as the mesher does to every edge it splits) keeps its spans: spans
+  shorter than the 3D tolerance, measured in parameter space where that tolerance means nothing,
+  were removed as degenerate, which on a surface with a [0, 1] domain could strip most of a
+  hole's trim curve and fold the triangles round it (usd-brep issue #51). Only numerically empty
+  spans are removed from a uv curve now.
+
 ## [0.1.10] - 2026-12-02
 
 Based on NVIDIA usd-brep 1.0.2.
