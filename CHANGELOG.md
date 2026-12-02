@@ -26,6 +26,13 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- Spheres, and other faces whose subdivision widens towards a pole, keep the chord height and
+  surface angle tolerances near their seam. Where the subdivision widened, the strip between it
+  and the seam was meshed as a fan of long triangles that cut into the body and stood almost
+  perpendicular to the surface: a sphere of radius 10 came out up to 0.57 off at chord 0.01 and
+  one of radius 5 0.066 off at chord 0.001 (usd-brep issue #7); both now keep within about the
+  chord height. Whole, partial and turned spheres are fixed alike; meshes of other bodies do not
+  change.
 - A twisted B-spline face, such as the sides of a `skin` of three or more sections turned
   between them, keeps the chord height and surface angle tolerances when meshed. Only its edges'
   curvature was tested, not its twist, so only `max_edge` refined it: the 4-section skin of

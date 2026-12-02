@@ -9077,6 +9077,159 @@ static SmBoolean sm_IsPolygonWorthRescoring(const SmTArray<SmPolyEdge*> & rPolyF
   return (0.5 * smos_Fabs(dArea2) > sm_dMinPolygonAreaShare * dPerimeter * dPerimeter) ? TRUE : FALSE ;
 }
 
+// Angle (radians, in [0, 2 pi)) by which the UV direction (dAx, dAy) turns counterclockwise onto (dBx, dBy).
+static double sm_CCWAngleUV(double dAx, double dAy, double dBx, double dBy)
+{
+  double dAngle = atan2(dAx * dBy - dAy * dBx, dAx * dBx + dAy * dBy) ;
+  return (dAngle < 0.0) ? dAngle + 2.0 * SM_PI : dAngle ;
+}
+
+// Corner lIndex of the counterclockwise UV polygon rPolyFaceEdges: its point, the directions to its next and
+// previous corners, and its inside angle (radians), swept counterclockwise from the next to the previous one.
+static void sm_GetPolygonCornerUV
+  (const SmTArray<SmPolyEdge*> & rPolyFaceEdges, // in : polygon, counterclockwise in UV
+   ULONG                         lIndex,         // in : corner = rPolyFaceEdges[lIndex]->GetStartPoint()
+   SmPoint3d                   & rCorner,        // out: corner point
+   SmVector3d                  & rToNext,        // out: direction to the next corner
+   SmVector3d                  & rToPrev,        // out: direction to the previous corner
+   double                      & rdInsideAngle)  // out: inside angle, radians
+{
+  ULONG lNum = rPolyFaceEdges.GetSize() ;
+  rCorner = rPolyFaceEdges[lIndex]->GetStartPoint() ;
+  rToNext = rPolyFaceEdges[lIndex]->GetEndPoint() - rCorner ;
+  rToPrev = rPolyFaceEdges[(lIndex + lNum - 1) % lNum]->GetStartPoint() - rCorner ;
+  rdInsideAngle = sm_CCWAngleUV(rToNext.x, rToNext.y, rToPrev.x, rToPrev.y) ;
+}
+
+// Smallest angle (radians) by which a diagonal must stay off the sides of a corner, and by which a corner must
+// exceed a straight angle to count as reflex.
+static const double sm_dDiagonalAngleMargin = 1.0e-3 ;
+
+// How many of a reflex corner's nearest polygon corners sm_FindShortDiagonal tries as the other end.
+static const ULONG sm_lShortDiagonalCandidates = 8 ;
+
+/*******************************************************************//**
+PURPOSE: Find a short diagonal of a UV polygon from one of its reflex corners.
+
+NOTES: Used by SmTess::TriangulateSingleFace when the best ear it has would add an edge longer than the leaves of
+  the surface subdivision it crosses. That happens on a strip of the boundary region (between the inside quads of
+  the subdivision tree and a straight trim boundary, such as a seam) whose inner side steps where the leaves next
+  to the boundary change size (on a sphere they get wider in u towards the poles). The corner of the step is
+  reflex; on the strip beyond it both sides are straight lines of collinear corners, so the only ears are the
+  corners next to the step's corner, each cut connecting it to the next corner up the strip: a fan over the whole
+  strip, triangles one leaf wide and many leaves long that cut deep into the surface (usd-brep issue #7: 0.57 at
+  chord height 0.01 on a sphere of radius 10). A reflex corner gets no ear of its own; a diagonal from it across
+  the strip makes the end of the strip a convex rectangle again, which the ear clipping zigzags as it should.
+
+  The diagonal runs from the reflex corner to one of its sm_lShortDiagonalCandidates nearest corners (measured
+  with the surface's first derivatives at the reflex corner, so roughly in 3D) that lies in the corner's inside
+  angle, sees it without crossing or touching another side of the polygon, and needs no subdivision against the
+  surface subdivision tree. Returns the index of the other corner in rlOtherIndex, or FALSE when there is none.
+***********************************************************************/
+static SmBoolean sm_FindShortDiagonal
+  (const SmTess                * pTess,          // in : tessellator, for CheckAgainstSurfaceCache
+   SmTessSrfCache              * pTessCache,     // in : surface subdivision tree of the face
+   const SmSurface             * cpSurface,      // in : surface of the face
+   const SmTArray<SmPolyEdge*> & rPolyFaceEdges, // in : polygon, counterclockwise in UV, a single loop
+   ULONG                         lCorner,        // in : index of the corner the diagonal starts at
+   ULONG                       & rlOtherIndex,   // out: index of the corner the diagonal ends at
+   double                      & rdLength)       // out: its length, measured as in the NOTES
+{
+  ULONG lNum = rPolyFaceEdges.GetSize() ;
+  if (lNum < 5) { return FALSE ; }
+
+  SmPoint3d  sX ;
+  SmVector3d sToNext, sToPrev ;
+  double     dInside = 0.0 ;
+  sm_GetPolygonCornerUV(rPolyFaceEdges, lCorner, sX, sToNext, sToPrev, dInside) ;
+  if (dInside <= SM_PI + sm_dDiagonalAngleMargin) { return FALSE ; } // not reflex
+
+  SmPoint3d  sX3d ;
+  SmVector3d sDu, sDv ;
+  if (SM_SUCCESS != cpSurface->Evaluate1stDerivatives(SmPoint2d(sX.x, sX.y), TRUE, TRUE, sX3d, sDu, sDv))
+    { return FALSE ; }
+
+  const SmPolyVertex * pXVertex    = rPolyFaceEdges[lCorner]->GetStartPolyVertex() ;
+  const ULONG          lPrevCorner = (lCorner + lNum - 1) % lNum ;
+  const ULONG          lNextCorner = (lCorner + 1) % lNum ;
+
+  // the nearest corners other than the reflex corner and its neighbours, by length along the surface
+  std::vector< std::pair<double, ULONG> > aCandidates ;
+  aCandidates.reserve(lNum) ;
+  for (ULONG kk = 0 ; kk < lNum ; kk++)
+    {
+      if (kk == lCorner || kk == lPrevCorner || kk == lNextCorner) { continue ; }
+      if (rPolyFaceEdges[kk]->GetStartPolyVertex() == pXVertex)    { continue ; }
+      SmVector3d sD = rPolyFaceEdges[kk]->GetStartPoint() - sX ;
+      double dAngle = sm_CCWAngleUV(sToNext.x, sToNext.y, sD.x, sD.y) ;
+      if (   sD.x * sD.x + sD.y * sD.y <= SM_EFF_ZERO * SM_EFF_ZERO
+          || dAngle <= sm_dDiagonalAngleMargin
+          || dAngle >= dInside - sm_dDiagonalAngleMargin)
+        { continue ; } // not inside the reflex corner
+      aCandidates.push_back(std::make_pair((sDu * sD.x + sDv * sD.y).Length(), kk)) ;
+    }
+  ULONG lTry = (ULONG)smos_Min((ULONG)aCandidates.size(), sm_lShortDiagonalCandidates) ;
+  std::partial_sort(aCandidates.begin(), aCandidates.begin() + lTry, aCandidates.end()) ;
+
+  for (ULONG cc = 0 ; cc < lTry ; cc++)
+    {
+      ULONG              lOther       = aCandidates[cc].second ;
+      SmPoint3d          sB           = rPolyFaceEdges[lOther]->GetStartPoint() ;
+      const SmPolyVertex * pBVertex   = rPolyFaceEdges[lOther]->GetStartPolyVertex() ;
+      SmVector3d         sD           = sB - sX ;
+      double             dLengthUV    = smos_Sqrt(sD.x * sD.x + sD.y * sD.y) ;
+
+      // the reflex corner must lie inside the other corner's angle as well
+      SmPoint3d  sBCorner ;
+      SmVector3d sBToNext, sBToPrev ;
+      double     dBInside = 0.0 ;
+      sm_GetPolygonCornerUV(rPolyFaceEdges, lOther, sBCorner, sBToNext, sBToPrev, dBInside) ;
+      double dBAngle = sm_CCWAngleUV(sBToNext.x, sBToNext.y, -sD.x, -sD.y) ;
+      if (dBAngle <= sm_dDiagonalAngleMargin || dBAngle >= dBInside - sm_dDiagonalAngleMargin)
+        { continue ; }
+
+      // no side of the polygon may cross the diagonal, and no corner may lie on it
+      double    dTouch = 1.0e-9 * dLengthUV ; // distance from the diagonal that counts as on it
+      SmBoolean bClear = TRUE ;
+      for (ULONG mm = 0 ; mm < lNum && bClear ; mm++)
+        {
+          SmPolyEdge * pSide = rPolyFaceEdges[mm] ;
+          if (   pSide->GetStartPolyVertex() == pXVertex || pSide->GetEndPolyVertex() == pXVertex
+              || pSide->GetStartPolyVertex() == pBVertex || pSide->GetEndPolyVertex() == pBVertex)
+            { continue ; }
+          SmPoint3d sE0 = pSide->GetStartPoint(), sE1 = pSide->GetEndPoint() ;
+          // signed distances of the side's ends from the diagonal's line
+          double dS0 = (sD.x * (sE0.y - sX.y) - sD.y * (sE0.x - sX.x)) / dLengthUV ;
+          double dS1 = (sD.x * (sE1.y - sX.y) - sD.y * (sE1.x - sX.x)) / dLengthUV ;
+          // a corner on the diagonal (every corner starts a side)
+          double dAlong0 = (sD.x * (sE0.x - sX.x) + sD.y * (sE0.y - sX.y)) / dLengthUV ;
+          if (smos_Fabs(dS0) <= dTouch && dAlong0 > -dTouch && dAlong0 < dLengthUV + dTouch)
+            { bClear = FALSE ; break ; }
+          if ((dS0 > dTouch && dS1 < -dTouch) || (dS0 < -dTouch && dS1 > dTouch))
+            {
+              // the side's line separates the diagonal's ends
+              SmVector3d sE = sE1 - sE0 ;
+              double dT0 = sE.x * (sX.y - sE0.y) - sE.y * (sX.x - sE0.x) ;
+              double dT1 = sE.x * (sB.y - sE0.y) - sE.y * (sB.x - sE0.x) ;
+              if ((dT0 > 0.0 && dT1 < 0.0) || (dT0 < 0.0 && dT1 > 0.0))
+                { bClear = FALSE ; }
+            }
+        }
+      if (!bClear) { continue ; }
+
+      // short enough for the surface subdivision
+      ULONG lNumSubdivisions = 0 ;
+      if (SM_SUCCESS != pTess->CheckAgainstSurfaceCache(pTessCache, sX, sB, 1.1, TRUE, lNumSubdivisions))
+        { return FALSE ; }
+      if (lNumSubdivisions > 0) { continue ; }
+
+      rlOtherIndex = lOther ;
+      rdLength     = aCandidates[cc].first ;
+      return TRUE ;
+    }
+  return FALSE ;
+}
+
 SmStatus SmTess::TriangulateSingleFace
  (SmTArray<SmPolyFace*> & rPolyFaceStack,        // i/o: Top member gets triangulated,
                                                  //      MakeManifoldEdge() generated children get added to stack.
@@ -10420,6 +10573,63 @@ label_TryAgain:
                 } // end if best score == BAD_SCORE
             } // end if best score >= BAD_SCORE - just here for debugging
       } // End Scope - To Find Best Corner Score
+
+      // When the best ear would add an edge that needs subdivision, it is a fan from a reflex corner beside it
+      // (see sm_FindShortDiagonal): split the polygon by a short diagonal from that corner instead, and
+      // triangulate both parts.
+      if (   pInsideVertexEdge == NULL
+          && lBestScore >= 1000
+          && lBestScore < BAD_SCORE
+          && pTessCache
+          && pPolyFace->GetOKBackPtrs()
+          && pOriginalFace
+          && pOriginalFace->GetSurface())
+        {
+          ULONG lCWCorner  = (lBestScoreEdge + lNumEdges - 1) % lNumEdges ;
+          ULONG lCCWCorner = (lBestScoreEdge + 1) % lNumEdges ;
+          ULONG lEarSubdivisions = 0 ;
+          SER(CheckAgainstSurfaceCache(pTessCache,
+                                       sPolyFaceEdges[lCWCorner]->GetStartPoint(),
+                                       sPolyFaceEdges[lCCWCorner]->GetStartPoint(),
+                                       1.1, TRUE, lEarSubdivisions)) ;
+          if (lEarSubdivisions > 0)
+            {
+              ULONG  lFrom = 0, lTo = 0 ;
+              double dShortest = SM_BIG_DOUBLE ;
+              const ULONG aEnds[2] = { lCWCorner, lCCWCorner } ;
+              for (ULONG ee = 0 ; ee < 2 ; ee++)
+                {
+                  ULONG  lOther  = 0 ;
+                  double dLength = 0.0 ;
+                  if (   sm_FindShortDiagonal(this, pTessCache, pOriginalFace->GetSurface(), sPolyFaceEdges,
+                                              aEnds[ee], lOther, dLength)
+                      && dLength < dShortest)
+                    {
+                      lFrom = aEnds[ee] ;
+                      lTo = lOther ;
+                      dShortest = dLength ;
+                    }
+                }
+              if (dShortest < SM_BIG_DOUBLE)
+                {
+                  SmPolyEdge   * pNewPolyEdge       = NULL ;
+                  SmPolyLoop   * pNewPolyLoop       = NULL ;
+                  SmPolyFace   * pNewPolyFace       = NULL ;
+                  SmPolyEdge   * pNewSingularEdge   = NULL ;
+                  SmPolyVertex * pNewSingularVertex = NULL ;
+                  SER(pPolyFace->MakeManifoldEdge(sPolyFaceEdges[lFrom], sPolyFaceEdges[lTo],
+                                                  pNewPolyEdge, pNewPolyLoop, pNewPolyFace,
+                                                  FALSE, &pNewSingularEdge, &pNewSingularVertex)) ;
+                  SER(sm_AddEdgeToVertexTree(pNewPolyEdge, rpVertexTree)) ;
+                  SER(sm_AddEdgeToVertexTree(pNewPolyEdge->GetRadial(), rpVertexTree)) ;
+                  // triangulate both parts from scratch (the polygon's corner arrays are stale)
+                  if (pNewPolyFace != NULL)
+                    { rPolyFaceStack.Push(pNewPolyFace) ; }
+                  rPolyFaceStack.Push(pPolyFace) ;
+                  return SM_SUCCESS ;
+                }
+            }
+        }
 
       // arrive here when we're done with lScore, and inside the while PolygonEdgeCount > 3 loop.
       //   lBestScoreEdge    = sPolyFaceEdges index of PolyEdge whose start Vertex labels the corner to be turned into a triangle
