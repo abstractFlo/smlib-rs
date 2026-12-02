@@ -2414,6 +2414,17 @@ int cs_stitch_into_solid(CsBrep* value, int* solid)
     CS_CATCH("SmApiStitchIntoSolid")
 }
 
+int cs_unify_normals(CsBrep* value, CsFace* start, uint32_t samples, CsFace** flipped, size_t capacity, size_t* count)
+{
+    *count = 0;
+    CS_TRY
+    SmTArray<SmFace*> turned;
+    CS_CHECK("SmApiUnifyNormals", SmApiUnifyNormals(asBrep(value), asFace(start), samples, turned));
+    *count = copyList(turned, flipped, capacity);
+    return 0;
+    CS_CATCH("SmApiUnifyNormals")
+}
+
 int cs_heal_brep(CsBrep* value)
 {
     CS_TRY

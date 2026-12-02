@@ -325,6 +325,17 @@ impl Brep {
         Ok(solid != 0)
     }
 
+    /// Faces turned so that their normals agree with `start`'s across the body's edges, as after
+    /// stitching loose faces (`samples` points an open edge is tried at, 100 in usd-brep's
+    /// binding): the faces it turned.
+    pub fn unify_normals(&mut self, start: FaceHandle, samples: u32) -> Result<Vec<FaceHandle>> {
+        let mut flipped = vec![ptr::null_mut(); self.face_count()];
+        let mut count = 0usize;
+        check(unsafe { ffi::cs_unify_normals(self.mut_ptr(), start.0, samples, flipped.as_mut_ptr(), flipped.len(), &mut count) })?;
+        flipped.truncate(count);
+        Ok(flipped.into_iter().map(FaceHandle).collect())
+    }
+
     pub fn read_from_file(path: &str, ascii: bool) -> Result<Brep> {
         let path = CString::new(path).map_err(|_| Error::new("a path with a zero byte"))?;
         let mut raw = ptr::null_mut();

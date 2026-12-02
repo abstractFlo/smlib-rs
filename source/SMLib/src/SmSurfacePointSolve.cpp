@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmSurfacePointSolve.cpp
@@ -27,6 +28,9 @@
 #include <SmOffsetSurface.h>
 #include <SmSurfaceCache.h>
 #include <SmIsoCurve.h>
+
+#include <algorithm>
+#include <vector>
 
 
 /*******************************************************************//**
@@ -173,6 +177,7 @@ class SmSurfPtGlobalSolver : public SmSurfacePointSolver
                               double *pCPts,
                               SmBoolean bRational );
   SmStatus  GetCreaseSubdomains(SmTArray< SmExtent2d > & sDomainList );
+  void      SearchPatchesForCloser(SmSolution & rSol );
   SmStatus  CheckSeams(double             dTol,          // NotUsed: in : 
                        const SmSolution & crSol,         // out: 
                        SmSolutionArray  & rSolutions );  // out: 
@@ -2917,6 +2922,144 @@ SmBoolean SmSurfPtGlobalSolver::PushingBoundary(
 } // end SmSurfPtGlobalSolver::PushingBoundary
 
 /*******************************************************************//**
+PURPOSE: Replace a minimizing solution by a closer point of the surface,
+    where there is one.
+
+NOTES: Added in smlib-rs. Solve() starts its local solve from the part of
+    the control net nearest the test point. Where a surface passes close to
+    itself, as a wall swept along an outline with a narrow neck does, the
+    net of the far side of the neck can be nearer than the net of the side
+    the point lies on, and the local solve settles in a local minimum over
+    there: a point on the surface dropped 0.1 mm away instead of onto
+    itself, and a trim curve dropped from it runs along the wrong side.
+    A knot span's patch lies in the convex hull of its control points, so
+    a patch whose control points' box is no nearer than the solution holds
+    no closer point. The patches whose box is nearer are solved from,
+    nearest box first, until the solution is as near as every box left
+    (at most 32 of them).
+    Only for B-spline surfaces with positive weights, whose control net
+    is the surface's own.
+***********************************************************************/
+void SmSurfPtGlobalSolver::SearchPatchesForCloser( SmSolution & rSol )
+{
+  if ( m_pBSplSrf == NULL || static_cast<const SmSurface*>( m_pBSplSrf ) != m_pSrf )
+    { return; }
+
+  SmPoint3d sSrfPt;
+  if ( m_pSrf->EvaluatePoint( SmPoint2d( rSol.m_vStart[0], rSol.m_vStart[1] ), sSrfPt ) != SM_SUCCESS )
+    { return; }
+  const double dTol = smos_Max( m_dLooseTol, m_dTightTol );
+  double dBest = sSrfPt.DistanceBetween( m_sTestPt );
+  if ( dBest <= dTol )
+    { return; }
+
+  ULONG lNumU = 0, lNumV = 0, lKnotsU = 0, lKnotsV = 0;
+  double *pCPts = NULL, *pKnotsU = NULL, *pKnotsV = NULL;
+  if (   m_pBSplSrf->GetControlPointsPointer( lNumU, lNumV, pCPts ) != SM_SUCCESS
+      || m_pBSplSrf->GetKnotsPointers( lKnotsU, lKnotsV, pKnotsU, pKnotsV ) != SM_SUCCESS )
+    { return; }
+  const ULONG lDegU = m_pBSplSrf->GetDegree( SM_SP_U );
+  const ULONG lDegV = m_pBSplSrf->GetDegree( SM_SP_V );
+  if (   pCPts == NULL || pKnotsU == NULL || pKnotsV == NULL
+      || lKnotsU != lNumU + lDegU + 1 || lKnotsV != lNumV + lDegV + 1 )
+    { return; }
+  const SmBoolean bRational = m_pBSplSrf->IsRational();
+
+  // every knot span patch in the domain whose control points' box is nearer than the solution
+  struct Patch { double dBound; SmExtent2d sDomain; };
+  std::vector<Patch> sPatches;
+  for ( ULONG ii = lDegU; ii < lNumU; ii++ )
+    {
+      const double dU0 = smos_Max( pKnotsU[ii],   m_sDomain.GetUMin() );
+      const double dU1 = smos_Min( pKnotsU[ii+1], m_sDomain.GetUMax() );
+      if ( pKnotsU[ii+1] - pKnotsU[ii] <= SM_EFF_ZERO || dU1 < dU0 )
+        { continue; }
+      for ( ULONG jj = lDegV; jj < lNumV; jj++ )
+        {
+          const double dV0 = smos_Max( pKnotsV[jj],   m_sDomain.GetVMin() );
+          const double dV1 = smos_Min( pKnotsV[jj+1], m_sDomain.GetVMax() );
+          if ( pKnotsV[jj+1] - pKnotsV[jj] <= SM_EFF_ZERO || dV1 < dV0 )
+            { continue; }
+          SmPoint3d sLow( SM_BIG_DOUBLE, SM_BIG_DOUBLE, SM_BIG_DOUBLE ), sHigh( -SM_BIG_DOUBLE, -SM_BIG_DOUBLE, -SM_BIG_DOUBLE );
+          for ( ULONG aa = ii - lDegU; aa <= ii; aa++ )
+            {
+              for ( ULONG bb = jj - lDegV; bb <= jj; bb++ )
+                {
+                  const double *pCPt = pCPts + 4 * ( aa * lNumV + bb );
+                  SmPoint3d sCPt( pCPt[0], pCPt[1], pCPt[2] );
+                  if ( bRational )
+                    {
+                      if ( pCPt[3] <= SM_EFF_ZERO )
+                        { return; } // no convex hull to bound the patch
+                      sCPt /= pCPt[3];
+                    }
+                  sLow.Set ( smos_Min( sLow.x,  sCPt.x ), smos_Min( sLow.y,  sCPt.y ), smos_Min( sLow.z,  sCPt.z ) );
+                  sHigh.Set( smos_Max( sHigh.x, sCPt.x ), smos_Max( sHigh.y, sCPt.y ), smos_Max( sHigh.z, sCPt.z ) );
+                }
+            }
+          const double dX = smos_Max( 0.0, smos_Max( sLow.x - m_sTestPt.x, m_sTestPt.x - sHigh.x ) );
+          const double dY = smos_Max( 0.0, smos_Max( sLow.y - m_sTestPt.y, m_sTestPt.y - sHigh.y ) );
+          const double dZ = smos_Max( 0.0, smos_Max( sLow.z - m_sTestPt.z, m_sTestPt.z - sHigh.z ) );
+          const double dBound = smos_Sqrt( dX * dX + dY * dY + dZ * dZ );
+          if ( dBound < dBest - dTol )
+            {
+              Patch sPatch;
+              sPatch.dBound = dBound;
+              sPatch.sDomain.SetMinMax( SmPoint2d( dU0, dV0 ), SmPoint2d( dU1, dV1 ) );
+              sPatches.push_back( sPatch );
+            }
+        }
+    }
+  std::sort( sPatches.begin(), sPatches.end(), []( const Patch & a, const Patch & b ) { return a.dBound < b.dBound; } );
+
+  // a bound on the work for a net folded many times near the point
+  const size_t lMaxSolves = 32;
+  for ( size_t kk = 0; kk < sPatches.size() && kk < lMaxSolves; kk++ )
+    {
+      const Patch & sPatch = sPatches[kk];
+      if ( sPatch.dBound >= dBest - dTol )
+        { break; }
+
+      // the guess: the nearest of 3 x 3 points of the patch
+      SmPoint2d sGuess = sPatch.sDomain.GetMid();
+      double dGuess = SM_BIG_DOUBLE;
+      for ( int iu = 0; iu < 3; iu++ )
+        {
+          for ( int iv = 0; iv < 3; iv++ )
+            {
+              SmPoint2d sUV( sPatch.sDomain.GetUMin() + ( 0.5 * iu ) * ( sPatch.sDomain.GetUMax() - sPatch.sDomain.GetUMin() ),
+                             sPatch.sDomain.GetVMin() + ( 0.5 * iv ) * ( sPatch.sDomain.GetVMax() - sPatch.sDomain.GetVMin() ) );
+              SmPoint3d sPt;
+              if ( m_pSrf->EvaluatePoint( sUV, sPt ) == SM_SUCCESS && sPt.DistanceBetween( m_sTestPt ) < dGuess )
+                {
+                  dGuess = sPt.DistanceBetween( m_sTestPt );
+                  sGuess = sUV;
+                }
+            }
+        }
+
+      SmBoolean bFound = FALSE;
+      SmSolution sSol;
+      sSol.m_lNumVariables = 2;
+      if (   m_pSrf->LocalPointSolve( m_sDomain, SM_SO_MINIMIZE, m_sTestPt, sGuess, bFound, sSol ) != SM_SUCCESS
+          || ! bFound )
+        { continue; }
+      SmPoint3d sPt;
+      if ( m_pSrf->EvaluatePoint( SmPoint2d( sSol.m_vStart[0], sSol.m_vStart[1] ), sPt ) != SM_SUCCESS )
+        { continue; }
+      const double dDist = sPt.DistanceBetween( m_sTestPt );
+      if ( dDist < dBest - dTol )
+        {
+          if ( sSol.m_lNumVariables == 0 )
+            { sSol.m_lNumVariables = 2; }
+          rSol  = sSol;
+          dBest = dDist;
+        }
+    }
+
+} // end SmSurfPtGlobalSolver::SearchPatchesForCloser
+
+/*******************************************************************//**
 PURPOSE: The main method of the newer version of SmSurfPtGlobalSolve.
 
 NOTES:
@@ -3107,6 +3250,12 @@ SmStatus SmSurfPtGlobalSolver::Solve( SmSolutionArray & rSolutions )
           dBestSolValue = sSol.m_vStart.m_dSolutionValue;
           bFoundAnswer  = TRUE;
       }
+  }
+
+  // The guess came from the part of the control net nearest the point; a closer point may lie elsewhere.
+  if ( eStat == SM_SUCCESS && bFoundAnswer && m_eSolverOp == SM_SO_MINIMIZE )
+  {
+      SearchPatchesForCloser( sSol );
   }
 
   // If on a seam, add across-seam solutions.

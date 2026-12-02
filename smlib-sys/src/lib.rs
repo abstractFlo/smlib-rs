@@ -265,6 +265,7 @@ extern "C" {
     pub fn cs_brep_from_rows(rows: *const CsBrepRows, result: *mut *mut CsBrep) -> c_int;
     pub fn cs_heal_brep(brep: *mut CsBrep) -> c_int;
     pub fn cs_stitch_into_solid(brep: *mut CsBrep, solid: *mut c_int) -> c_int;
+    pub fn cs_unify_normals(brep: *mut CsBrep, start: *mut CsFace, samples: u32, flipped: *mut *mut CsFace, capacity: usize, count: *mut usize) -> c_int;
     pub fn cs_squeeze_face(brep: *mut CsBrep, face: *mut CsFace, tolerance: f64) -> c_int;
     pub fn cs_sweep_along_planar_path(
         profile: *const *mut CsCurve,
