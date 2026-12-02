@@ -28,6 +28,12 @@ NVIDIA's its SMLib is based on.
   parameters) no longer prefers triangles along the band, slivers in space whose uv angle looks
   harmless, which could grow into a fan of chords across the ring; with the previous fix it
   leaves no reversed triangle on such a ring.
+- A surface that is just over the chord height only across its diagonal is now refined in the
+  direction that carries the deviation, not in the one longer in space: a thin ring of
+  revolution was cut into ever narrower slices round its circumference, gave one rim four times
+  the points of the other, and could be meshed as a fan across the ring (usd-brep issue #55). A
+  chamfer ring of an imported part now meshes with 768 triangles instead of 2808 at chord 0.1,
+  angle 15, and nearer its area.
 
 ## [0.1.10] - 2026-12-02
 
