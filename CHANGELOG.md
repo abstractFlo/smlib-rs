@@ -16,6 +16,10 @@ NVIDIA's its SMLib is based on.
 - A round along an arc whose radius is the round's own (the rim of a block with a corner rounded
   1 mm, rounded 1 mm) no longer fails with `SM_ERR`: the torus along the arc ran against the
   rails.
+- Chamfers (`CrossSection::Linear`) are fitted inside their edges' tolerance, not at 4 times it:
+  their faces did not quite close on their neighbours, and the volume of a body with a chamfered
+  rim came out wrong in proportion to the rim's height (a cylinder r 5, h 10 with its top rim
+  chamfered 1 mm: 3.1e-6 of its volume, now 1.6e-7).
 
 ## [0.1.10] - 2026-12-02
 
