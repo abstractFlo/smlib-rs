@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmFilletCorner.h
@@ -171,6 +172,12 @@ public:
   SmStatus                BuildTangentField(ULONG             lCurveIndex,
                                             SmBoolean         bIsIsoDir,
                                             SmTangentField *& pTanField);
+  // smlib-rs: the planar cap closing fillets that end at their cross sections at this corner
+  // (SmFilletNx1Corner::MakeCrossSectionEndTopology, SmFilletNx2Corner::MakeRadiusStepTopology):
+  // its plane through the first three corner vertices, the cap edge across an original face, the cap face
+  SmStatus                CreateCrossSectionCapPlane(SM_FILLETSURF_TYPE *& rpPlane);
+  SmStatus                CalcCrossSectionCapEdge(SmFilletEdge * pCapEdge);
+  SmStatus                MakeCrossSectionCapFace();
   // simple data access
   ULONG               FindVertexIndex( const SmFilletVertex *pFilVtx  ) const;
   ULONG               FindEdgeIndex  ( const SmFilletEdge   *pFilEdge ) const;
@@ -351,6 +358,20 @@ public:
 
     virtual SmStatus MakeCornerTopology();
 
+    virtual SmStatus AdjustTangentCorner();
+
+protected:
+    // smlib-rs: where the filleted edge runs on, tangent, into an unfilleted edge, the fillet
+    // ends at its cross section through the vertex, closed by a cap in that section.
+    SmStatus MakeCrossSectionEndTopology(SmFilletSolver * pFilSolver,
+                                         SmFilletGeom   * pFilletGeom,
+                                         SmEdgeuse      * pFilEdgeuse,
+                                         SmEdgeuse      * pRunOnEU,
+                                         SmEdgeuse      * pSeamEU);
+
+    SmFilletEdge * m_pRunOnFaceEdge; // smlib-rs: the cap's edge across the face the filleted edge
+                                     // shares with the edge it runs on into, NULL if no such cap
+
 } ; // end class SmFilletNx1Corner
 
 /*******************************************************************//**
@@ -480,6 +501,20 @@ public:
     virtual SmStatus MakeCornerTopology();
 
     SmStatus Make4x2ConcaveCornerTopology();
+
+protected:
+    // smlib-rs: where two tangent filleted edges of different radii meet at a smooth seam, both
+    // fillets end at their cross sections there, and a planar cap closes the step between them.
+    SmStatus MakeRadiusStepTopology(SmEdgeuse      * pSideEU,
+                                    SmFace         * pCommonFace,
+                                    SmFilletSolver * pFilSolver1,
+                                    SmFilletSolver * pFilSolver2,
+                                    SmFilletGeom   * pFilletGeom1,
+                                    SmFilletGeom   * pFilletGeom2);
+
+    SmFilletEdge * m_pStepFaceEdge;    // smlib-rs: the cap's edge across the common face, NULL if no such cap
+    SmFilletEdge * m_pStepSeamEdge;    // smlib-rs: the cap's edge along the seam
+    SmFace       * m_pStepSeamFace[2]; // smlib-rs: the faces of the two fillets' rails crossing the seam
 
 } ; // end class SmFilletNx2Corner
 

@@ -2,7 +2,7 @@
 //! Inputs SMLib once refused to round (see fillets/README.md). Each must give a closed solid.
 
 use serde_json::Value;
-use smlib::{boolean_difference, create_cylinder, thread, Brep, CrossSection, EdgeHandle};
+use smlib::{boolean_difference, create_box, create_cylinder, thread, Brep, CrossSection, EdgeHandle, Mesh, Tessellation};
 use std::path::PathBuf;
 
 fn run_case(name: &str) {
@@ -102,5 +102,182 @@ fn fillet_arc_not_starting_at_angle_zero() {
     let taken = volume_before - body.volume(1e-6).unwrap();
     assert!(taken > 0.0 && taken < 0.25 * 25.0 * 2.0 * std::f64::consts::PI * 50.0, "the round takes {taken} mm³");
     drop(body);
+    thread::bury();
+}
+
+// Edges made by an earlier round (usd-brep issue #29): a box 30 × 20 × 10 whose vertical edges
+// are rounded at 3 mm, then edges along its top rim.
+
+/// The section a round of radius r takes from a right-angled edge
+fn section(r: f64) -> f64 {
+    (1.0 - std::f64::consts::FRAC_PI_4) * r * r
+}
+
+/// What a round of radius r takes along a quarter arc of radius 3 mm, convex or concave in plan
+/// (Pappus: the section's centroid lies r·(10 - 3π)/(12 - 3π) from the edge on either face)
+fn along_arc(r: f64, convex: bool) -> f64 {
+    let inset = r * (10.0 - 3.0 * std::f64::consts::PI) / (12.0 - 3.0 * std::f64::consts::PI);
+    section(r) * std::f64::consts::FRAC_PI_2 * if convex { 3.0 - inset } else { 3.0 + inset }
+}
+
+fn edges_where(body: &Brep, keep: impl Fn([f64; 3], [f64; 3]) -> bool) -> Vec<EdgeHandle> {
+    body.edges()
+        .iter()
+        .filter(|edge| {
+            let (low, high) = edge.bounding_box(false).unwrap();
+            keep(low, high)
+        })
+        .map(|edge| edge.handle())
+        .collect()
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+/// The top rim of a box whose vertical edges are rounded: all its edges, and its arcs
+fn top_rim(body: &Brep) -> (Vec<EdgeHandle>, Vec<EdgeHandle>) {
+    let rim = edges_where(body, |low, high| near(low[2], 10.0) && near(high[2], 10.0));
+    let arcs = edges_where(body, |low, high| near(low[2], 10.0) && near(high[2], 10.0) && !near(low[0], high[0]) && !near(low[1], high[1]));
+    (rim, arcs)
+}
+
+/// The box with the vertical edges at (x, y) where `which` holds rounded at 3 mm
+fn box_with_rounded_verticals(which: impl Fn(f64, f64) -> bool) -> Brep {
+    let mut body = create_box([0.0, 0.0, 0.0], 30.0, 20.0, 10.0).unwrap();
+    let verticals = edges_where(&body, |low, high| near(low[2], 0.0) && near(high[2], 10.0) && near(low[0], high[0]) && near(low[1], high[1]) && which(low[0], low[1]));
+    body.fillet_edges(&verticals, 3.0, CrossSection::Circular, 1, 1.0).unwrap();
+    body
+}
+
+/// The body is a closed solid of `faces` faces with a closed tessellation, and the rounds took
+/// `taken` mm³ from it
+fn assert_rounded(name: &str, body: &Brep, faces: usize, volume_before: f64, taken: f64) {
+    assert!(body.is_manifold_solid(), "{name}: the rounded body is not a closed solid");
+    assert_eq!(body.face_count(), faces, "{name}: faces");
+    let rounded = volume_before - body.volume(1e-6).unwrap();
+    assert!((rounded - taken).abs() < 1e-3 * taken, "{name}: the rounds take {rounded} mm³, not {taken}");
+    let mesh = body.tessellate(&Tessellation { chord: 0.01, curve_angle_deg: 10.0, surface_angle_deg: 10.0, ..Default::default() }).unwrap();
+    assert_eq!(mesh.failed_faces, 0, "{name}: faces left untessellated");
+    assert_eq!(open_mesh_edges(&mesh), 0, "{name}: the tessellation is open");
+}
+
+/// The directed edges of the mesh's polygons that no polygon runs back along
+fn open_mesh_edges(mesh: &Mesh) -> usize {
+    let stream = mesh.stream();
+    let mut edges = std::collections::HashSet::new();
+    let mut at = 0;
+    while at < stream.len() {
+        let corners = &stream[at + 1..at + 1 + stream[at] as usize];
+        for k in 0..corners.len() {
+            edges.insert((corners[k], corners[(k + 1) % corners.len()]));
+        }
+        at += 1 + corners.len();
+    }
+    edges.iter().filter(|(a, b)| !edges.contains(&(*b, *a))).count()
+}
+
+#[test]
+fn fillet_arc_of_an_earlier_round() {
+    thread::start();
+    for r in [0.5, 1.0] {
+        let mut body = box_with_rounded_verticals(|x, y| near(x, 30.0) && near(y, 20.0));
+        let volume_before = body.volume(1e-6).unwrap();
+        let (_, arcs) = top_rim(&body);
+        assert_eq!(arcs.len(), 1);
+        let outcome = body.fillet_edges(&arcs, r, CrossSection::Circular, 1, 1.0);
+        assert!(outcome.is_ok(), "r {r}: {:?}", outcome.map_err(|error| error.message));
+        // the round, and a cap at either end where it stops at its cross section
+        assert_rounded(&format!("arc r {r}"), &body, 7 + 3, volume_before, along_arc(r, true));
+    }
+    thread::bury();
+}
+
+#[test]
+fn fillet_line_between_earlier_rounds() {
+    thread::start();
+    let mut body = box_with_rounded_verticals(|_, _| true);
+    let volume_before = body.volume(1e-6).unwrap();
+    let line = edges_where(&body, |low, high| near(low[2], 10.0) && near(high[2], 10.0) && near(low[1], 20.0) && near(high[1], 20.0));
+    assert_eq!(line.len(), 1);
+    let outcome = body.fillet_edges(&line, 1.0, CrossSection::Circular, 1, 1.0);
+    assert!(outcome.is_ok(), "{:?}", outcome.map_err(|error| error.message));
+    assert_rounded("line", &body, 10 + 3, volume_before, section(1.0) * 24.0);
+    drop(body);
+    thread::bury();
+}
+
+#[test]
+fn fillet_rim_of_earlier_rounds() {
+    thread::start();
+    // one radius all round, other than the vertical rounds'
+    let mut body = box_with_rounded_verticals(|_, _| true);
+    let volume_before = body.volume(1e-6).unwrap();
+    let (rim, _) = top_rim(&body);
+    assert_eq!(rim.len(), 8);
+    let outcome = body.fillet_edges(&rim, 1.0, CrossSection::Circular, 1, 1.0);
+    assert!(outcome.is_ok(), "{:?}", outcome.map_err(|error| error.message));
+    assert_rounded("rim r 1", &body, 10 + 8, volume_before, section(1.0) * 76.0 + 4.0 * along_arc(1.0, true));
+    drop(body);
+    // the straight edges and the arcs at different radii: a cap closes each step between them
+    for (lines, arcs) in [(1.0, 0.5), (0.5, 1.0), (1.0, 2.0), (2.0, 1.0)] {
+        let mut body = box_with_rounded_verticals(|_, _| true);
+        let volume_before = body.volume(1e-6).unwrap();
+        let (rim, arc_edges) = top_rim(&body);
+        let radii: Vec<f64> = rim.iter().map(|edge| if arc_edges.contains(edge) { arcs } else { lines }).collect();
+        let sections = vec![CrossSection::Circular; rim.len()];
+        let outcome = body.fillet_edges_per_edge(&rim, &radii, &sections, 1, 1.0);
+        assert!(outcome.is_ok(), "lines {lines} arcs {arcs}: {:?}", outcome.map_err(|error| error.message));
+        let taken = section(lines) * 76.0 + 4.0 * along_arc(arcs, true);
+        assert_rounded(&format!("rim lines {lines} arcs {arcs}"), &body, 10 + 8 + 8, volume_before, taken);
+    }
+    thread::bury();
+}
+
+#[test]
+fn fillet_rim_steps_too_thin_to_cap() {
+    thread::start();
+    // radii this close leave a step thinner at its ends than the fillets' tolerance: refused, or
+    // a closed solid, never a broken body
+    let mut body = box_with_rounded_verticals(|_, _| true);
+    let volume_before = body.volume(1e-6).unwrap();
+    let (rim, arc_edges) = top_rim(&body);
+    let radii: Vec<f64> = rim.iter().map(|edge| if arc_edges.contains(edge) { 1.01 } else { 1.0 }).collect();
+    let sections = vec![CrossSection::Circular; rim.len()];
+    if body.fillet_edges_per_edge(&rim, &radii, &sections, 1, 1.0).is_ok() {
+        assert_rounded("rim lines 1 arcs 1.01", &body, 10 + 8 + 8, volume_before, section(1.0) * 76.0 + 4.0 * along_arc(1.01, true));
+    }
+    drop(body);
+    thread::bury();
+}
+
+#[test]
+fn fillet_edges_of_an_earlier_concave_round() {
+    thread::start();
+    // an L-shaped block whose inner vertical edge is rounded at 3 mm
+    let block = create_box([0.0, 0.0, 0.0], 30.0, 20.0, 10.0).unwrap();
+    let cut = create_box([15.0, 10.0, -1.0], 16.0, 11.0, 12.0).unwrap();
+    let mut shape = boolean_difference(block, cut).unwrap();
+    let inner = edges_where(&shape, |low, high| near(low[0], 15.0) && near(high[0], 15.0) && near(low[1], 10.0) && near(high[1], 10.0));
+    shape.fillet_edges(&inner, 3.0, CrossSection::Circular, 1, 1.0).unwrap();
+    let volume_before = shape.volume(1e-6).unwrap();
+    let faces_before = shape.face_count();
+    // the round's arc along the top
+    let mut body = shape.copy().unwrap();
+    let arc = edges_where(&body, |low, high| near(low[2], 10.0) && near(high[2], 10.0) && !near(low[0], high[0]) && !near(low[1], high[1]) && low[0] > 14.0 && low[1] > 9.0);
+    assert_eq!(arc.len(), 1);
+    let outcome = body.fillet_edges(&arc, 1.0, CrossSection::Circular, 1, 1.0);
+    assert!(outcome.is_ok(), "arc: {:?}", outcome.map_err(|error| error.message));
+    assert_rounded("concave arc", &body, faces_before + 3, volume_before, along_arc(1.0, false));
+    drop(body);
+    // the straight edge running on, tangent, into it
+    let mut body = shape.copy().unwrap();
+    let line = edges_where(&body, |low, high| near(low[2], 10.0) && near(high[2], 10.0) && near(low[1], 10.0) && near(high[1], 10.0));
+    assert_eq!(line.len(), 1);
+    let outcome = body.fillet_edges(&line, 1.0, CrossSection::Circular, 1, 1.0);
+    assert!(outcome.is_ok(), "line: {:?}", outcome.map_err(|error| error.message));
+    assert_rounded("line beside the concave round", &body, faces_before + 2, volume_before, section(1.0) * 12.0);
+    drop(body);
+    drop(shape);
     thread::bury();
 }

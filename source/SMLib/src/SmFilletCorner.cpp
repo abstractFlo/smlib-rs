@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmFilletCorner.cpp
@@ -4436,6 +4437,115 @@ SmStatus SmFillet1x1Corner::MakeCornerTopology
 } // end SmFillet1x1Corner::MakeCornerTopology
 
 /*******************************************************************//**
+PURPOSE: smlib-rs. Corner topology of two tangent filleted edges of
+    different radii whose side edge is a smooth seam (the rim of a box with
+    rounded edges, its straight edges and arcs rounded to different radii).
+
+NOTES:
+    The fillets cannot meet: each ends at its cross section where its rail
+    on the far side face crosses the seam, and a planar cap closes the step
+    between the two cross sections:
+
+      vertex 0: fillet 1's rail crossing the seam
+      vertex 1: its mate on the common face
+      vertex 2: fillet 2's mate on the common face
+      vertex 3: fillet 2's rail crossing the seam
+      edge 0  : fillet 1's cross section, from vertex 0 to 1
+      edge 1  : across the common face, from vertex 1 to 2 (AdjustTangentCorner)
+      edge 2  : fillet 2's cross section, from vertex 2 to 3
+      edge 3  : along the seam, from vertex 3 to 0, on the face of the
+                fillet whose rail crosses it nearer the vertex
+
+    The cap is refused where its vertices and the cross sections do not lie
+    in one plane, or where the radii differ so little that the step is
+    thinner at its ends than the stitching tolerance
+    (CreateCrossSectionCapPlane). Radii equal within the fillets' tolerance
+    do not come here: they blend as one fillet.
+***********************************************************************/
+SmStatus SmFilletNx2Corner::MakeRadiusStepTopology
+  (SmEdgeuse      * pSideEU,
+   SmFace         * pCommonFace,
+   SmFilletSolver * pFilSolver1,
+   SmFilletSolver * pFilSolver2,
+   SmFilletGeom   * pFilletGeom1,
+   SmFilletGeom   * pFilletGeom2)
+{
+  SmEdgeuse * pSideEU2      = pSideEU->GetRadial();
+  ULONG       lSeamRail1    = pFilSolver1->FindIndexOfRailXSideEdgeuse( pSideEU );
+  ULONG       lSeamRail2    = pFilSolver2->FindIndexOfRailXSideEdgeuse( pSideEU2 );
+  ULONG       lCommonRail1  = pFilSolver1->FindIndexOfRailOnFace( pCommonFace );
+  ULONG       lCommonRail2  = pFilSolver2->FindIndexOfRailOnFace( pCommonFace );
+  if (   lSeamRail1 > 1 || lCommonRail1 != 1 - lSeamRail1
+      || lSeamRail2 > 1 || lCommonRail2 != 1 - lSeamRail2 )
+    { SER(SM_ERR); }
+  m_pStepSeamFace[0] = pFilSolver1->GetEdgeuse( lSeamRail1 )->GetFace();
+  m_pStepSeamFace[1] = pFilSolver2->GetEdgeuse( lSeamRail2 )->GetFace();
+  if (   m_pStepSeamFace[0] == NULL || m_pStepSeamFace[1] == NULL
+      || m_pStepSeamFace[0] == m_pStepSeamFace[1] )
+    { SER(SM_ERR); }
+
+  SmFilletEdgeuse * pNewEdgeuse = NULL;
+  SmFilletVertex  * pSeamFV[2];
+  SmFilletVertex  * pMateFV[2];
+  SmFilletGeom    * pGeoms[2]       = { pFilletGeom1, pFilletGeom2 };
+  SmEdgeuse       * pSideEUs[2]     = { pSideEU, pSideEU2 };
+  ULONG             lSeamRails[2]   = { lSeamRail1, lSeamRail2 };
+  ULONG             lCommonRails[2] = { lCommonRail1, lCommonRail2 };
+  for ( ULONG ii=0; ii<2; ii++ )
+    {
+      pSeamFV[ii] = new (m_pPseudoBrep) SmFilletVertex( this );
+      pSeamFV[ii]->SetPointClass( SM_PC_EDGEUSE, pSideEUs[ii] );
+      pSeamFV[ii]->SetFilletVertexType( SM_FV_RAIL_X_EDGEUSE );
+      SER( pGeoms[ii]->MakeRailEdgeuse( m_pPseudoBrep, lSeamRails[ii], pSeamFV[ii], pNewEdgeuse ));
+
+      pMateFV[ii] = new (m_pPseudoBrep) SmFilletVertex( this );
+      pMateFV[ii]->SetPointClass( SM_PC_FACE, pCommonFace );
+      pMateFV[ii]->SetFilletVertexType( SM_FV_MATE );
+      pMateFV[ii]->SetMate( 0, pSeamFV[ii] );
+      pSeamFV[ii]->SetMate( 0, pMateFV[ii] );
+      SER( pGeoms[ii]->MakeRailEdgeuse( m_pPseudoBrep, lCommonRails[ii], pMateFV[ii], pNewEdgeuse ));
+    }
+  m_vVertices.Add( pSeamFV[0] );
+  m_vVertices.Add( pMateFV[0] );
+  m_vVertices.Add( pMateFV[1] );
+  m_vVertices.Add( pSeamFV[1] );
+
+  // fillet 1's cross section
+  SmFilletEdge * pEdge = NULL;
+  SER( SmFilletEdge::MakeFilletEdge( m_pPseudoBrep, pSeamFV[0], pMateFV[0], pEdge, this ));
+  pEdge->SetFilletEdgeType( SM_FE_CROSS_SECTION );
+  ((SmFilletEdgeuse*)pEdge->GetPrimaryEdgeuse())->SetFilletGeom( pFilletGeom1 );
+  m_vEdges.Add( pEdge );
+
+  // across the common face: its curve is set by AdjustTangentCorner
+  SER( SmFilletEdge::MakeFilletEdge( m_pPseudoBrep, pMateFV[0], pMateFV[1], pEdge, this ));
+  pEdge->SetFilletEdgeType( SM_FE_PRECOMPUTED );
+  pEdge->SetOriginalFace( pCommonFace );
+  m_vEdges.Add( pEdge );
+  m_pStepFaceEdge = pEdge;
+
+  // fillet 2's cross section
+  SER( SmFilletEdge::MakeFilletEdge( m_pPseudoBrep, pMateFV[1], pSeamFV[1], pEdge, this ));
+  pEdge->SetFilletEdgeType( SM_FE_CROSS_SECTION );
+  ((SmFilletEdgeuse*)pEdge->GetPrimaryEdgeuse())->SetFilletGeom( pFilletGeom2 );
+  m_vEdges.Add( pEdge );
+
+  // along the seam: its face is known once the vertices are (AdjustTangentCorner)
+  SER( SmFilletEdge::MakeFilletEdge( m_pPseudoBrep, pSeamFV[1], pSeamFV[0], pEdge, this ));
+  pEdge->SetFilletEdgeType( SM_FE_ON_EDGE );
+  pEdge->SetOriginalEdge( pSideEU->GetEdge() );
+  m_vEdges.Add( pEdge );
+  m_pStepSeamEdge = pEdge;
+
+  // the fillets end at cross sections, not run long into each other
+  m_bBlending = TRUE;
+  m_bBevel    = FALSE;
+
+  return SM_SUCCESS;
+
+} // end SmFilletNx2Corner::MakeRadiusStepTopology
+
+/*******************************************************************//**
 PURPOSE: If this FilletCorner has exactly two FilletSolvers, and their Edges
    meet with G1 continuity, return the other one than the passed-in argument.
 
@@ -5836,7 +5946,8 @@ SmFilletNx1Corner::SmFilletNx1Corner
                   pAllEUs,
                   pExec,
                   dApproxTol3d,
-                  dTangencyTolRadians)
+                  dTangencyTolRadians),
+   m_pRunOnFaceEdge(NULL)
 {
 
 } // end SmFilletNx1Corner::SmFilletNx1Corner constructor
@@ -5908,7 +6019,12 @@ NOTES:
 SmStatus SmFilletNx1Corner::CreateCornerPatch
   ()
 {
-  if (m_vEdges.GetSize() == 3)
+  if (m_vEdges.GetSize() == 3 && m_pRunOnFaceEdge != NULL)
+    {
+      // smlib-rs: the cap of a fillet ended at its cross section is planar
+      SER( MakeCrossSectionCapFace() );
+    }
+  else if (m_vEdges.GetSize() == 3)
     {
       if(m_bExtendedSurfacePatch)
            { SER(CreateEndPatch()); }
@@ -6046,6 +6162,27 @@ int iDebugLevel = 0;
   bSideEdgeSameCvxty[1] = same_convexity_edges(pFilEdgeuse, pEU[1], m_cpVertex, iDebugLevel );
 
   SmBoolean bMixedCvxty = ! bSideEdgeSameCvxty[0] || ! bSideEdgeSameCvxty[1];
+
+  // smlib-rs: the filleted edge runs on, tangent, into one of the side edges (a rim along the
+  // round of an earlier fillet, filleted only in part). The rail on the face both edges share
+  // never meets that side edge, and the end face, tangent to the other fillet side face, only
+  // touches the fillet: the fillet ends at its cross section through the vertex instead.
+  if ( ! bClosedSideEdge && ! bMixedCvxty && lTotalEUs == 3 )
+    {
+      double dTanTolDeg = SM_RAD2DEG( m_dTangencyTolRadians );
+      for ( ULONG lRunOn = 0; lRunOn < 2; lRunOn++ )
+        {
+          SmEdge * pRunOnEdge = pEU[ lRunOn ]->GetEdge();
+          SmEdge * pSeamEdge  = pEU[ 1-lRunOn ]->GetEdge();
+          if (   pRunOnEdge != pFilEdgeuse->GetEdge()
+              && sm_TestG1Continuity( m_cpVertex, pFilEdgeuse->GetEdge(), pRunOnEdge, dTanTolDeg, NULL, iDebugLevel )
+              && pSeamEdge->IsTangentEdge( dTanTolDeg ) )
+            {
+              return MakeCrossSectionEndTopology( pFilSolver, pFilletGeom, pFilEdgeuse,
+                                                  pEU[ lRunOn ], pEU[ 1-lRunOn ] );
+            }
+        }
+    }
 
 
   // for both rails, create filletvertices for rail/filletEdge intersections
@@ -6443,6 +6580,305 @@ int iDebugLevel = 0;
 } // end SmFilletNx1Corner::MakeCornerTopology
 
 /*******************************************************************//**
+PURPOSE: smlib-rs. Corner topology of a fillet whose edge runs on, tangent,
+    into the unfilleted side edge pRunOnEU, the other side edge pSeamEU
+    being a smooth seam between the other fillet side face and the end face
+    (the rim of a box along the round of one of its edges, filleted only
+    along the round).
+
+NOTES:
+    The rail on the face shared with pRunOnEU runs alongside that edge and
+    never meets it, and the end face, tangent to the other side face, only
+    touches the fillet surface, so neither the regular end rib nor its
+    vertices exist. The fillet ends at its cross section where its other
+    rail crosses the seam, and a planar cap closes the step between that
+    cross section and the original vertex:
+
+      vertex 0: the rail on the seam's side face crossing the seam
+      vertex 1: its mate, at the other end of the cross section
+      vertex 2: the original vertex
+      edge 0  : the cross section, from vertex 0 to 1
+      edge 1  : across the run-on face, from vertex 1 to 2, the face's
+                intersection with the cap (AdjustTangentCorner)
+      edge 2  : along the seam, from vertex 2 to 0
+
+    The seam's vertex lies in the cross section of the fillet at the
+    original vertex only where the seam is normal to the filleted edge
+    there; the cap is refused where its vertices and the cross section do
+    not lie in one plane (CreateCrossSectionCapPlane).
+***********************************************************************/
+SmStatus SmFilletNx1Corner::MakeCrossSectionEndTopology
+  (SmFilletSolver * pFilSolver,
+   SmFilletGeom   * pFilletGeom,
+   SmEdgeuse      * pFilEdgeuse,
+   SmEdgeuse      * pRunOnEU,
+   SmEdgeuse      * pSeamEU)
+{
+  int iDebugLevel = 0;
+#ifdef SM_DEBUG_CODE
+  iDebugLevel = DebugLevel();
+#endif // SM_DEBUG_CODE
+
+  // the two fillet side faces, the run-on face among them, and the end face beyond the seam
+  SmFace * pSideFace0 = pFilEdgeuse->GetFace();
+  SmFace * pSideFace1 = pFilEdgeuse->GetRadial()->GetFace();
+  SmFace * pRunOnFace = pRunOnEU->GetFace();
+  if ( pRunOnFace != pSideFace0 && pRunOnFace != pSideFace1 )
+    { pRunOnFace = pRunOnEU->GetRadial()->GetFace(); }
+  if ( pRunOnFace != pSideFace0 && pRunOnFace != pSideFace1 )
+    { SER(SM_ERR); }
+  SmFace * pEndFace = pSeamEU->GetFace();
+  if ( pEndFace == pSideFace0 || pEndFace == pSideFace1 )
+    { pEndFace = pSeamEU->GetRadial()->GetFace(); }
+  if ( pEndFace == NULL || pEndFace == pSideFace0 || pEndFace == pSideFace1 )
+    { SER(SM_ERR); }
+
+  // the rail on the seam's side face crosses the seam
+  SmEdgeuse * pSideEU   = sm_FindSideEdgeuse( pFilEdgeuse, pSeamEU, iDebugLevel );
+  ULONG       lSeamRail = pFilSolver->FindIndexOfRailXSideEdgeuse( pSideEU );
+  ULONG       lRunRail  = pFilSolver->FindIndexOfRailOnFace( pRunOnFace );
+  if ( lSeamRail > 1 || lRunRail != 1 - lSeamRail )
+    { SER(SM_ERR); }
+
+  SmFilletVertex * pSeamFV = new (m_pPseudoBrep) SmFilletVertex( this );
+  m_vVertices.Add( pSeamFV );
+  pSeamFV->SetPointClass( SM_PC_EDGEUSE, pSideEU );
+  pSeamFV->SetFilletVertexType( SM_FV_RAIL_X_EDGEUSE );
+  SmFilletEdgeuse * pNewEdgeuse = NULL;
+  SER( pFilletGeom->MakeRailEdgeuse( m_pPseudoBrep, lSeamRail, pSeamFV, pNewEdgeuse ));
+
+  // the other end of the cross section there, on the run-on face
+  SmFilletVertex * pMateFV = new (m_pPseudoBrep) SmFilletVertex( this );
+  m_vVertices.Add( pMateFV );
+  pMateFV->SetPointClass( SM_PC_FACE, pRunOnFace );
+  pMateFV->SetFilletVertexType( SM_FV_MATE );
+  pMateFV->SetMate( 0, pSeamFV );
+  pSeamFV->SetMate( 0, pMateFV );
+  SER( pFilletGeom->MakeRailEdgeuse( m_pPseudoBrep, lRunRail, pMateFV, pNewEdgeuse ));
+
+  // the original vertex, the cap's third corner
+  SmFilletVertex * pVertexFV = new (m_pPseudoBrep) SmFilletVertex( this );
+  m_vVertices.Add( pVertexFV );
+  pVertexFV->SetPointClass( SM_PC_VERTEX, (SmObject*)m_cpVertex );
+  pVertexFV->SetFilletVertexType( SM_FV_ON_VERTEX );
+
+  // the cross section ending the fillet
+  SmFilletEdge * pCrossSection = NULL;
+  SER( SmFilletEdge::MakeFilletEdge( m_pPseudoBrep, pSeamFV, pMateFV, pCrossSection, this ));
+  pCrossSection->SetFilletEdgeType( SM_FE_CROSS_SECTION );
+  ((SmFilletEdgeuse*)pCrossSection->GetPrimaryEdgeuse())->SetFilletGeom( pFilletGeom );
+  m_vEdges.Add( pCrossSection );
+
+  // across the run-on face to the original vertex: its curve is set by AdjustTangentCorner
+  SmFilletEdge * pRunOnFaceEdge = NULL;
+  SER( SmFilletEdge::MakeFilletEdge( m_pPseudoBrep, pMateFV, pVertexFV, pRunOnFaceEdge, this ));
+  pRunOnFaceEdge->SetFilletEdgeType( SM_FE_PRECOMPUTED );
+  pRunOnFaceEdge->SetOriginalFace( pRunOnFace );
+  m_vEdges.Add( pRunOnFaceEdge );
+  m_pRunOnFaceEdge = pRunOnFaceEdge;
+
+  // down the seam to where the rail crosses it
+  SmFilletEdge * pSeamEdge = NULL;
+  SER( SmFilletEdge::MakeFilletEdge( m_pPseudoBrep, pVertexFV, pSeamFV, pSeamEdge, this ));
+  pSeamEdge->SetFilletEdgeType( SM_FE_ON_EDGE );
+  pSeamEdge->SetOriginalEdge( pSeamEU->GetEdge() );
+  pSeamEdge->SetOriginalFace( pEndFace );
+  m_vEdges.Add( pSeamEdge );
+
+  // the fillet ends at a cross section, not run long into the end face
+  m_bBlending = TRUE;
+
+  return SM_SUCCESS;
+
+} // end SmFilletNx1Corner::MakeCrossSectionEndTopology
+
+/*******************************************************************//**
+PURPOSE: smlib-rs. For a fillet ended at its cross section
+    (MakeCrossSectionEndTopology), the cap's edge across the run-on face.
+
+NOTES: The vertices are known by now; the cross section is not yet.
+***********************************************************************/
+SmStatus SmFilletNx1Corner::AdjustTangentCorner()
+{
+  if ( m_pRunOnFaceEdge == NULL )
+    { return SM_SUCCESS; }
+
+  return CalcCrossSectionCapEdge( m_pRunOnFaceEdge );
+
+} // end SmFilletNx1Corner::AdjustTangentCorner
+
+/*******************************************************************//**
+PURPOSE: smlib-rs. The plane of the cap closing fillets that end at their
+    cross sections at this corner, through its first three vertices.
+
+NOTES: Fails where a vertex of the corner, or a cross section once
+    computed, is farther than the corner's tolerance from that plane, and
+    where an end of one cross section lies within twice the stitching
+    tolerance of another cross section.
+***********************************************************************/
+SmStatus SmFilletCorner::CreateCrossSectionCapPlane
+  (SM_FILLETSURF_TYPE *& rpPlane)
+{
+  rpPlane = NULL;
+  ULONG lNumVerts = m_vVertices.GetSize();
+  if ( lNumVerts < 3 )
+    { SER(SM_ERR); }
+  ULONG ii, jj;
+  SmTArray<SmPoint3d> sPlanePnts;
+  for ( ii=0; ii<lNumVerts; ii++ )
+    {
+      if ( m_vVertices[ii] == NULL || ! m_vVertices[ii]->IsProcessed() )
+        { SER(SM_ERR); }
+      if ( ii < 3 )
+        { sPlanePnts.Add( m_vVertices[ii]->GetPoint() ); }
+    }
+  SER( sm_CreatePlanarSurface( m_crContext, sPlanePnts, m_dThisApproxTol3d, rpPlane ));
+  NER( rpPlane );
+  SmObjDelete sCleanPlane( rpPlane );
+
+  // the points that must lie in the plane: the vertices, and the cross sections where computed
+  SmTArray<SmPoint3d> sTestPnts;
+  for ( ii=3; ii<lNumVerts; ii++ )
+    { sTestPnts.Add( m_vVertices[ii]->GetPoint() ); }
+  for ( ii=0; ii<m_vEdges.GetSize(); ii++ )
+    {
+      SmFilletEdge * pFE = m_vEdges[ii];
+      if ( pFE == NULL || pFE->GetFilletEdgeType() != SM_FE_CROSS_SECTION || pFE->GetCurve() == NULL )
+        { continue; }
+      SmCurve  * pCurve = pFE->GetCurve();
+      SmExtent1d sIvl   = pCurve->GetNaturalInterval();
+      for ( jj=1; jj<8; jj++ )
+        {
+          SmPoint3d sPnt;
+          SER( pCurve->EvaluatePoint( sIvl.Evaluate( jj/8.0 ), sPnt ));
+          sTestPnts.Add( sPnt );
+        }
+    }
+  SmExtent2d sUVDomain = rpPlane->GetNaturalUVDomain();
+  for ( ii=0; ii<sTestPnts.GetSize(); ii++ )
+    {
+      SmSolutionArray sSolutions;
+      SER( rpPlane->GlobalPointSolve( sUVDomain, SM_SO_MINIMIZE, sTestPnts[ii], SM_EFF_ZERO,
+                                      NULL, SM_SR_ALL, sSolutions ));
+      if ( sSolutions.GetSize() < 1 )
+        { SER(SM_ERR); }
+      SmPoint3d sOnPlane;
+      SER( rpPlane->EvaluatePoint( SmPoint2d( sSolutions[0].m_vStart[0], sSolutions[0].m_vStart[1] ), sOnPlane ));
+      if ( sOnPlane.DistanceBetween( sTestPnts[ii] ) > m_dThisApproxTol3d )
+        { SER(SM_ERR); }
+    }
+
+  // Two cross sections (fillets of different radii) must stay clear of each other's ends: where
+  // the radii differ little, the step between them is thinner at its ends than the tolerance the
+  // fillet faces are stitched with, and stitching glues the cross sections across it.
+  double dStitchTol = m_dThisApproxTol3d;
+  if ( m_pExecutive->GetFilletBrep() != NULL )
+    { dStitchTol = smos_Max( dStitchTol, (double)m_pExecutive->GetFilletBrep()->GetTolerance() ); }
+  SmTArray<SmFilletSolver*> & rSolvers = m_pExecutive->GetFilletSolvers();
+  for ( ii=0; ii<rSolvers.GetSize(); ii++ )
+    {
+      if ( rSolvers[ii] != NULL )
+        { dStitchTol = smos_Max( dStitchTol, rSolvers[ii]->GetThisApproxTol3d() ); }
+    }
+  for ( ii=0; ii<m_vEdges.GetSize(); ii++ )
+    {
+      SmFilletEdge * pFE = m_vEdges[ii];
+      if ( pFE == NULL || pFE->GetFilletEdgeType() != SM_FE_CROSS_SECTION || pFE->GetCurve() == NULL )
+        { continue; }
+      SmCurve * pCurve = pFE->GetCurve();
+      for ( jj=0; jj<m_vEdges.GetSize(); jj++ )
+        {
+          SmFilletEdge * pOtherFE = m_vEdges[jj];
+          if ( jj == ii || pOtherFE == NULL || pOtherFE->GetFilletEdgeType() != SM_FE_CROSS_SECTION )
+            { continue; }
+          SmVertex * pEnds[2] = { pOtherFE->GetVertex(), NULL };
+          pEnds[1] = pOtherFE->GetOtherVertex( pEnds[0] );
+          for ( ULONG kk=0; kk<2; kk++ )
+            {
+              SmBoolean bSuccess = FALSE;
+              double    dParam, dDist;
+              SER( pCurve->DropPoint( pCurve->GetNaturalInterval(), pEnds[kk]->GetPoint(), NULL,
+                                      dStitchTol, NULL, bSuccess, dParam, dDist ));
+              if ( bSuccess && dDist < 2.0 * dStitchTol )
+                { SER(SM_ERR); }
+            }
+        }
+    }
+
+  sCleanPlane.Clear();
+  return SM_SUCCESS;
+
+} // end SmFilletCorner::CreateCrossSectionCapPlane
+
+/*******************************************************************//**
+PURPOSE: smlib-rs. The curve of a cap edge across an original face: the
+    face's intersection with the plane of the cap, between the edge's
+    vertices.
+
+NOTES: Needs the corner's vertices, not its cross sections.
+***********************************************************************/
+SmStatus SmFilletCorner::CalcCrossSectionCapEdge
+  (SmFilletEdge * pCapEdge)
+{
+  NER( pCapEdge );
+  int iDebugLevel = 0;
+#ifdef SM_DEBUG_CODE
+  iDebugLevel = DebugLevel();
+#endif // SM_DEBUG_CODE
+
+  SM_FILLETSURF_TYPE * pPlane = NULL;
+  SER( CreateCrossSectionCapPlane( pPlane ));
+  SmObjDelete sCleanPlane( pPlane );
+
+  SmFace    * pFace     = pCapEdge->GetOriginalFace(); NER(pFace);
+  SmSurface * pFaceSurf = pFace->GetSurface();         NER(pFaceSurf);
+  SmVertex  * pStartV   = pCapEdge->GetStartVertex();
+  SmVertex  * pEndV     = pCapEdge->GetOtherVertex( pStartV );
+  SmVector3d  sDir      = pEndV->GetPoint() - pStartV->GetPoint();
+  double      dTol      = smos_Max( (double)pFace->GetTolerance(), (double)m_dThisApproxTol3d );
+
+  SmBSplineCurve * pNew3DCurve = NULL;
+  SmBSplineCurve * pUVCurve1   = NULL;
+  SmBSplineCurve * pUVCurve2   = NULL;
+  SER( sm_SrfSrfIntersection( m_crContext, pStartV, pEndV, &sDir, NULL,
+                              pFaceSurf, pPlane, dTol, 30.0*SM_PI/180.0,
+                              pNew3DCurve, pUVCurve1, pUVCurve2,
+                              FALSE, NULL, iDebugLevel ));
+  NER( pNew3DCurve );
+  if ( pUVCurve1 ) { delete pUVCurve1; pUVCurve1 = NULL; }
+  if ( pUVCurve2 ) { delete pUVCurve2; pUVCurve2 = NULL; }
+
+  pCapEdge->SetCurve( pNew3DCurve, TRUE ); // side effect: delete current UVTrimCurves
+  pNew3DCurve->SetOwner( pCapEdge );
+
+  return SM_SUCCESS;
+
+} // end SmFilletCorner::CalcCrossSectionCapEdge
+
+/*******************************************************************//**
+PURPOSE: smlib-rs. The planar cap face closing fillets that end at their
+    cross sections at this corner, bounded by m_vEdges in loop order.
+***********************************************************************/
+SmStatus SmFilletCorner::MakeCrossSectionCapFace()
+{
+  SM_FILLETSURF_TYPE * pPlane = NULL;
+  SER( CreateCrossSectionCapPlane( pPlane ));
+  m_vSurfaces.Add( pPlane );
+  if ( SM_SUCCESS != MakeFaceBrep() )
+    {
+      TCHAR sBuff[SM_TBLOCK_SIZE];
+      this->GetName( sBuff, SM_TBLOCK_SIZE );
+      GetFilletExecutive()->NoteFilletError( SM_FILERR_VERTEX_PROBLEM,
+                                             this->GetCornerType(), SM_FIL_FAILURE, sBuff, this->GetFilletedVertex(),
+                                             NULL, NULL, NULL, NULL,
+                                             _T("Fillet Corner Error: Corner End Face Creation Error") );
+      FILEXEC_CORNER_ERR(this,_T("Corner Face Creation Error"));
+    }
+  return SM_SUCCESS;
+
+} // end SmFilletCorner::MakeCrossSectionCapFace
+
+/*******************************************************************//**
 PURPOSE: An Nx2 corner represents a corner with N adjacent
     edges and two of them are filleted. If N = 3, and all three edges
     have the same convexity, a bevel corner will be created.  For
@@ -6473,8 +6909,12 @@ SmFilletNx2Corner::SmFilletNx2Corner
                   pAllEUs,
                   pExec,
                   dApproxTol3d,
-                  dTangencyTolRadians)
+                  dTangencyTolRadians),
+   m_pStepFaceEdge(NULL),
+   m_pStepSeamEdge(NULL)
 {
+  m_pStepSeamFace[0] = NULL;
+  m_pStepSeamFace[1] = NULL;
 
 } // end SmFilletNx2Corner::SmFilletNx2Corner constructor
 
@@ -6606,6 +7046,38 @@ iDebugLevel = DebugLevel();
   SmFilletSolver * pFilSolver2  = GetFilletExecutive()->GetFilletSolverOfEdgeuse(pBaseEdgeuse2);
   SmFilletGeom   * pFilletGeom1 = pFilSolver1->GetFirstFilletGeom();
   SmFilletGeom   * pFilletGeom2 = pFilSolver2->GetFirstFilletGeom();
+
+  // smlib-rs: tangent filleted edges of different constant radii meeting at a smooth seam
+  // (a rim along an earlier round, its arcs and lines rounded to different radii): the
+  // fillets end at their cross sections there, with a planar cap in between.
+  if ( lTotalEUs == 3 && bIsTangentCase && ! bMixedConvexity && ! m_bBevel )
+    {
+      SmEdgeuse * pSideEU = NULL;
+      for ( ii=0; ii<lTotalEUs; ii++ )
+        {
+          SmEdgeuse * pCurrEU = (*m_pAllEUs)[ii];
+          if ( pCurrEU != pBaseEdgeuse1 && pCurrEU != pBaseEdgeuse2 )
+            { pSideEU = sm_FindSideEdgeuse( pBaseEdgeuse1, pCurrEU, iDebugLevel ); }
+        }
+      SmConstantRadiusFS * pConstFS1 = SM_CAST_PTR( SmConstantRadiusFS, pFilSolver1 );
+      SmConstantRadiusFS * pConstFS2 = SM_CAST_PTR( SmConstantRadiusFS, pFilSolver2 );
+      // radii equal within the fillets' tolerance blend as one fillet, as before
+      double dStepTol = smos_Max( (double)m_dThisApproxTol3d,
+                                  smos_Max( pFilSolver1->GetThisApproxTol3d(), pFilSolver2->GetThisApproxTol3d() ));
+      if (   pSideEU != NULL
+          && pConstFS1 != NULL && pConstFS2 != NULL
+          && pSideEU->GetEdge()->IsTangentEdge( dTangencyTolDeg )
+          && (   smos_Fabs( pConstFS1->GetFilletRadius(0) - pConstFS2->GetFilletRadius(0) ) > dStepTol
+              || smos_Fabs( pConstFS1->GetFilletRadius(1) - pConstFS2->GetFilletRadius(1) ) > dStepTol ) )
+        {
+          SmFace * pCommonFace = sm_GetFaceByTwoEdgeuses( pBaseEdgeuse1, pBaseEdgeuse2, pSideEU );
+          if ( pCommonFace != NULL )
+            {
+              return MakeRadiusStepTopology( pSideEU, pCommonFace, pFilSolver1, pFilSolver2,
+                                             pFilletGeom1, pFilletGeom2 );
+            }
+        }
+    }
 
   // For the non-filleted edge(s), we expect the rails to hit it (them).
   // Create a (fillet) vertex there, along with two rail edgeuses.
@@ -7719,6 +8191,20 @@ cbi: try a 5x2 corner?
 ***********************************************************************/
 SmStatus SmFilletNx2Corner::AdjustTangentCorner()
 {
+    // smlib-rs: the cap between fillets of different radii (MakeRadiusStepTopology): its edge
+    // across the common face, and the face its edge along the seam lies on, that of the
+    // fillet whose rail crosses the seam nearer the vertex
+    if ( m_pStepFaceEdge != NULL )
+    {
+        if ( m_vVertices.GetSize() != 4 || ! m_vVertices[0]->IsProcessed() || ! m_vVertices[3]->IsProcessed() )
+          { SER(SM_ERR); }
+        SmPoint3d sCornerPnt = m_cpVertex->GetPoint();
+        double dDist1 = sCornerPnt.DistanceBetween( m_vVertices[0]->GetPoint() );
+        double dDist2 = sCornerPnt.DistanceBetween( m_vVertices[3]->GetPoint() );
+        m_pStepSeamEdge->SetOriginalFace( ( dDist1 < dDist2 ) ? m_pStepSeamFace[0] : m_pStepSeamFace[1] );
+        return CalcCrossSectionCapEdge( m_pStepFaceEdge );
+    }
+
     // First check that this is the appropriate type.
     // Must be Nx2 tangent corner, and currently N must be 4.
     if ( m_pSolverEUs == NULL  ||  m_pSolverEUs->GetSize() != 2 ) { return SM_SUCCESS; }
@@ -8482,6 +8968,10 @@ NOTES: This corner should have either 3 or 6 boundary edges
 ***********************************************************************/
 SmStatus SmFilletNx2Corner::CreateCornerPatch()
 {
+  // smlib-rs: the planar cap between fillets of different radii
+  if ( m_pStepFaceEdge != NULL )
+    { return MakeCrossSectionCapFace(); }
+
   ULONG ii, lTotalEdges = m_vEdges.GetSize();
 
   SmFilletEdge * apData1[3];
