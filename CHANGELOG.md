@@ -14,20 +14,21 @@ NVIDIA's its SMLib is based on.
   right way round, and `Face::outward_normal_at_uv` points out of the material on the cavity's
   faces: both took "not the infinite region" for the body's inside, which the reflection made
   true of the cavity, so its triangles were wound inside out (a mesh volume of 8.79 for a body of
-  7.21). They now go by whether the region is a void.
+  7.21). They now go by whether the region is a void (usd-brep issue #68).
 - A face whose surface is flat but whose parameters are curved (a cone almost as flat as a
   plane, as importers make annular faces) no longer meshes as fans of long folded triangles
   across its rim: a triangle edge inside a face was only split where the surface curves, and a
   straight line in uv on such a face is an arc in space (a 292 mm² ring came out as 8310 mm² of
   triangles at chord 0.1). Such an edge is now split until it keeps the chord height and angle
-  tolerances.
+  tolerances (usd-brep issue #52).
 - Fewer dark slivers along curved edges: a triangle of three neighbouring points of a curved
   edge, nearly straight in uv but bowing the other way in space, was the cheapest triangle the
-  mesher could cut off and faced into the body. It is now taken only when no other is left.
+  mesher could cut off and faced into the body. It is now taken only when no other is left
+  (usd-brep issue #56).
 - A thin band of a surface of revolution (a chamfer or ring stretched far along its
   parameters) no longer prefers triangles along the band, slivers in space whose uv angle looks
-  harmless, which could grow into a fan of chords across the ring; with the previous fix it
-  leaves no reversed triangle on such a ring.
+  harmless, which could grow into a fan of chords across the ring (usd-brep issue #53); with the
+  previous fix it leaves no reversed triangle on such a ring.
 - A surface that is just over the chord height only across its diagonal is now refined in the
   direction that carries the deviation, not in the one longer in space: a thin ring of
   revolution was cut into ever narrower slices round its circumference, gave one rim four times
