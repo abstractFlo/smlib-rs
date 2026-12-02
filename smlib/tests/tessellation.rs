@@ -181,6 +181,68 @@ fn solids_mesh_faithfully() {
     thread::bury();
 }
 
+/// Largest distance of a triangle's centroid from the sphere about `center` of `radius`, and
+/// largest angle in degrees between a triangle's normal (as wound) and the sphere's outward normal
+/// at its centroid, over the triangles of the body's curved faces.
+fn sphere_fit(body: &Brep, center: Point3, radius: f64, settings: &Tessellation) -> (f64, f64) {
+    let mesh = body.tessellate(settings).unwrap();
+    assert_eq!(mesh.failed_faces, 0, "faces failed");
+    let (points, stream, faces) = (mesh.points(), mesh.stream(), mesh.face_ids());
+    let planar: Vec<bool> = body.faces().iter().map(|face| face.surface().is_planar()).collect();
+    let point = |index: i32| {
+        let at = 3 * index as usize;
+        [points[at] as f64, points[at + 1] as f64, points[at + 2] as f64]
+    };
+    let (mut distance, mut angle_deg) = (0.0f64, 0.0f64);
+    let (mut position, mut polygon) = (0, 0);
+    while position < stream.len() {
+        let size = stream[position] as usize;
+        let corners = &stream[position + 1..position + 1 + size];
+        if !planar[faces[polygon] as usize] {
+            for fan in 1..size - 1 {
+                let (a, b, c) = (point(corners[0]), point(corners[fan]), point(corners[fan + 1]));
+                let radial = sub([(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0], center);
+                distance = distance.max((radius - dot(radial, radial).sqrt()).abs());
+                let wound = cross(sub(b, a), sub(c, a));
+                let cosine = dot(wound, radial) / (dot(wound, wound) * dot(radial, radial)).sqrt();
+                angle_deg = angle_deg.max(cosine.clamp(-1.0, 1.0).acos().to_degrees());
+            }
+        }
+        position += 1 + size;
+        polygon += 1;
+    }
+    (distance, angle_deg)
+}
+
+/// usd-brep issue #7: towards the poles a sphere's subdivision gets wider in u, and where the
+/// leaves beside the seam widen, the strip between them and the seam was triangulated as a fan of
+/// triangles one leaf wide and many long: the issue's sphere of radius 5 came out 0.066 off at
+/// chord 0.001 (0.011 at 0.01), one of radius 10 0.57 off at chord 0.01 with triangles standing
+/// 86 degrees off the surface. Spheres, whole, partial or turned, now keep about to the chord
+/// height and face their surface.
+#[test]
+fn spheres_mesh_within_chord_at_the_poles() {
+    thread::start();
+    let mut turned = create_sphere([1.0, 2.0, 3.0], 5.0).unwrap();
+    turned.rotate([1.0, 2.0, 3.0], [1.0, 0.7, 0.2], 37.0).unwrap();
+    let cases = [
+        ("sphere of radius 5", create_sphere([0.0, 0.0, 0.0], 5.0).unwrap(), [0.0, 0.0, 0.0], 5.0, vec![(0.001, 15.0), (0.002, 25.0)]),
+        ("sphere of radius 10", create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), [0.0, 0.0, 0.0], 10.0, vec![(0.01, 25.0), (0.05, 15.0)]),
+        ("sphere of radius 62", create_sphere([0.0, 0.0, 0.0], 62.0).unwrap(), [0.0, 0.0, 0.0], 62.0, vec![(0.01, 25.0)]),
+        ("partial sphere", create_partial_sphere([0.0, 0.0, 0.0], 5.0, 0.0, 130.0).unwrap(), [0.0, 0.0, 0.0], 5.0, vec![(0.001, 15.0), (0.002, 25.0)]),
+        ("turned sphere", turned, [1.0, 2.0, 3.0], 5.0, vec![(0.001, 25.0)]),
+    ];
+    for (name, body, center, radius, settings) in &cases {
+        for &(chord, angle_deg) in settings {
+            let (distance, normal_deg) = sphere_fit(body, *center, *radius, &Tessellation { chord, curve_angle_deg: angle_deg, surface_angle_deg: angle_deg, ..Default::default() });
+            assert!(distance <= 1.5 * chord, "{name}, chord {chord}, angle {angle_deg}: a triangle {distance} off the sphere");
+            assert!(normal_deg <= 10.0, "{name}, chord {chord}, angle {angle_deg}: a triangle {normal_deg} degrees off the sphere");
+        }
+    }
+    drop(cases);
+    thread::bury();
+}
+
 #[test]
 fn flat_cone_ring_notch() {
     assert_face_faithful("flat-cone-ring-notch", 0, &[(0.1, 0.0), (0.05, 0.0), (0.05, 25.0), (0.02, 25.0)], 5e-3);
