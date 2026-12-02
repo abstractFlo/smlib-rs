@@ -45,6 +45,11 @@ NVIDIA's its SMLib is based on.
   last judged while other points still lay inside their triangles: it judges them all again
   before giving up (usd-brep issue #57, a face whose loop crosses itself; not seen on our
   tessellation path).
+- Trimming a uv curve (as the mesher does to every edge it splits) keeps its spans: spans
+  shorter than the 3D tolerance, measured in parameter space where that tolerance means nothing,
+  were removed as degenerate, which on a surface with a [0, 1] domain could strip most of a
+  hole's trim curve and fold the triangles round it (usd-brep issue #51). Only numerically empty
+  spans are removed from a uv curve now.
 
 ## [0.1.10] - 2026-12-02
 
