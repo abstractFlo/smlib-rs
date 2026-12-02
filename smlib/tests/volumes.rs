@@ -38,10 +38,10 @@ fn chamfered_cylinder_rim() {
     thread::bury();
 }
 
-/// `volume` integrates the volume alone, not every mass property: it keeps to its accuracy, against
-/// the closed form and against the volume `mass_properties` integrates with everything else.
+/// `volume` keeps to its accuracy, against the closed form and against the volume
+/// `mass_properties` integrates.
 #[test]
-fn volume_alone_within_its_accuracy() {
+fn volume_within_its_accuracy() {
     thread::start();
     let mut torus = create_torus([5.0, -3.0, 2.0], 10.0, 3.0).unwrap();
     torus.rotate([0.0, 0.0, 0.0], [1.0, 1.0, 0.0], 30.0).unwrap();

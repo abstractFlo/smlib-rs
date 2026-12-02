@@ -8,6 +8,23 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Changed
+
+- `Brep::volume` integrates every mass property again, as up to 0.1.10, and keeps to the accuracy
+  asked for. Integrating the volume alone kept each face's share to that accuracy but not their
+  sum where the shares cancel: a ribbed vase of 1926 B-spline faces came out 0.37 % off at 1e-3
+  (now 0.02 %) and 1e-6 off at 1e-7. On simple bodies it is up to 2 times slower than in 0.1.11
+  again; volumes of faces whose trim crosses hundreds of spans still finish (usd-brep issue #44).
+
+### Fixed
+
+- Meshing no longer runs out of memory on B-spline faces with slivers where the surface all but
+  collapses (a face along the tip of a sharp, twisted rib): the twist test of 0.1.11 split such
+  faces into blocks until the block limit, over and over, so a twisted ribbed vase grew past 16 GB
+  instead of meshing in 13 s and 2 GB. A patch or side shorter than the chord height, or than a
+  thousandth of the patch, no longer counts in the twist's angle; the vase meshes in 13 to 15 s and
+  2.1 GB again, twisted skins (usd-brep issue #20) as finely as in 0.1.11.
+
 ## [0.1.11] - 2026-12-02
 
 Based on NVIDIA usd-brep 1.0.2.
