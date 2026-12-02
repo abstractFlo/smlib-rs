@@ -207,6 +207,9 @@ typedef struct CsBrepRows
 int cs_brep_from_rows(const CsBrepRows* rows, CsBrep** result);
 int cs_heal_brep(CsBrep* brep);
 int cs_stitch_into_solid(CsBrep* brep, int* solid);
+/* face normals turned to agree with `start`'s (SmApiUnifyNormals); `flipped` gets the faces turned, up to
+   `capacity` of them, and `count` how many there were */
+int cs_unify_normals(CsBrep* brep, CsFace* start, uint32_t samples, CsFace** flipped, size_t capacity, size_t* count);
 /* a sliver face pulled into a point, its neighbours meeting there (smlib-rs) */
 int cs_squeeze_face(CsBrep* brep, CsFace* face, double tolerance);
 int cs_sweep_along_planar_path(CsCurve* const* profile, size_t profile_count, CsCurve* const* path, size_t path_count, int move_profile, int cap_ends, CsBrep** result);

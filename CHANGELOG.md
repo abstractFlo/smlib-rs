@@ -8,6 +8,12 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Added
+
+- `Brep::unify_normals` (C: `cs_unify_normals`) turns a body's faces so that their normals agree
+  with a given face's across its edges, as usd-brep does after stitching loose faces, and
+  returns the faces it turned.
+
 ### Changed
 
 - `Brep::volume` integrates the volume alone, not every mass property with it: 3 to 1000 times
@@ -27,6 +33,15 @@ NVIDIA's its SMLib is based on.
   of its volume, and now as 148 triangles within 0.055 and 0.25 % short. At chord 0 a small angle
   tolerance now refines it too, as it does a two-section loft. Faces that do not twist mesh as
   before.
+- Loose faces that meet within a few µm and pass close to themselves (a cutter wrapped round a
+  cylinder along an outline with a narrow neck) stitch into a solid that meshes closed and cuts
+  what it should: finding the point of a surface nearest a point started from the part of the
+  surface's control net nearest it, which at the neck belonged to the far side, so the end of an
+  edge was dropped onto the far side 0.1 mm away, the edge's trim curve ran along it and the
+  edge's tolerance grew to 0.54 mm. Once the faces were turned to agree, the solid meshed with
+  1160 open edges, and a ring cut by it lost 225.7 mm³ instead of 108.4. A solution that is not
+  on the surface is now checked against every knot span whose control points come nearer, and
+  replaced by the closest point found there (usd-brep issue #38).
 - A mirrored body with a cavity inside (scaled by -1, as a mirror is made) meshes its cavity the
   right way round, and `Face::outward_normal_at_uv` points out of the material on the cavity's
   faces: both took "not the infinite region" for the body's inside, which the reflection made
