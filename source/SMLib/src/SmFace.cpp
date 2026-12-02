@@ -1041,6 +1041,82 @@ static SmFaceExtremeFound sm_AddFaceOwnExtreme
 } // end sm_AddFaceOwnExtreme
 
 /*******************************************************************//**
+PURPOSE: Add a face's own extreme in a direction to a box, where the surface's
+  global solve found none within the face but a singular point (a pole).
+NOTES: Added in smlib-rs. At a pole a first derivative vanishes, and
+  GlobalPointSolve can take the pole for the extreme where the surface reaches
+  further next to it (a sphere turned off its axis: 1.1 short for a radius of 62
+  turned by 11 degrees). The furthest samples of a grid over the face's domain,
+  one for each point in space (all the samples of a pole row are one point), are
+  the seeds of a local solve; each seed within the face and each solution within
+  it goes into the box.
+***********************************************************************/
+static void sm_AddFaceExtremeFromBestSamples
+(
+  ULONG                   lGrid,       // in : samples along u and along v
+  const SmFace          * pFace,       // in : the face
+  SmSurface             * pSurface,    // in : its surface
+  const SmExtent2d      & crDomain,    // in : its domain on the surface
+  const SmVector3d      & crDirection, // in : the direction to reach furthest along
+  SmZoneTol3d             sZoneTol3d,  // in : the face's tolerance
+  SmPointClassification & rPtClass,    // i/o: classification to reuse
+  SmExtent3d            & rBox         // i/o: the box
+)
+{
+  const ULONG lTries   = 4;  // seeds within the face to solve from
+  const ULONG lClassed = 16; // seeds to classify at most
+  SmSurfaceEval sEval( pSurface );
+  const SmPoint2d sMin = crDomain.GetMin();
+  const SmPoint2d sMax = crDomain.GetMax();
+  const double dStepU = (sMax.x - sMin.x) / (lGrid - 1);
+  const double dStepV = (sMax.y - sMin.y) / (lGrid - 1);
+  auto uvAt = [&]( ULONG iu, ULONG iv ) { return SmPoint2d( sMin.x + dStepU * iu, sMin.y + dStepV * iv ); };
+  std::vector< std::pair<double, ULONG> > sSamples;
+  for ( ULONG iu = 0; iu < lGrid; iu++ )
+    for ( ULONG iv = 0; iv < lGrid; iv++ )
+      {
+        const SmPoint2d sUV = uvAt( iu, iv );
+        sEval.SetUV( sUV.x, sUV.y );
+        const SmPoint3d sPos = sEval.Pos();
+        sSamples.push_back( std::make_pair( sPos.x * crDirection.x + sPos.y * crDirection.y + sPos.z * crDirection.z, iu * lGrid + iv ) );
+      }
+  // stable: samples equally far keep the grid's order, the same on every platform
+  std::stable_sort( sSamples.begin(), sSamples.end(),
+                    []( const std::pair<double, ULONG> & a, const std::pair<double, ULONG> & b ) { return a.first > b.first; } );
+  std::vector<SmPoint3d> sClassified; // the points classified, each once
+  ULONG lTried = 0;
+  for ( ULONG k = 0; k < sSamples.size() && sClassified.size() < lClassed && lTried < lTries; k++ )
+    {
+      const SmPoint2d sUV = uvAt( sSamples[k].second / lGrid, sSamples[k].second % lGrid );
+      sEval.SetUV( sUV.x, sUV.y );
+      const SmPoint3d sSeed = sEval.Pos();
+      SmBoolean bSeen = FALSE;
+      for ( const SmPoint3d & crSeen : sClassified )
+        {
+          if ( crSeen.DistanceBetween( sSeed ) <= sZoneTol3d.val )
+            { bSeen = TRUE; }
+        }
+      if ( bSeen )
+        { continue; }
+      sClassified.push_back( sSeed );
+      pFace->PointClassify( sUV, sZoneTol3d, FALSE, TRUE, rPtClass );
+      if ( rPtClass.GetPointClass() == SM_PC_UNKNOWN )
+        { continue; }
+      lTried++;
+      rBox.AddPoint3d( sSeed );
+      SmBoolean bSolved = FALSE;
+      SmSolution sSolution;
+      if (   pSurface->LocalPointSolve( crDomain, SM_SO_3D_SIGNED_DIRECTED_MAXIMIZE, crDirection, sUV, bSolved, sSolution ) != SM_SUCCESS
+          || !bSolved )
+        { continue; }
+      sEval.SetUV( sSolution.m_vStart[0], sSolution.m_vStart[1] );
+      pFace->PointClassify( sEval.GetUV(), sZoneTol3d, FALSE, TRUE, rPtClass );
+      if ( rPtClass.GetPointClass() != SM_PC_UNKNOWN )
+        { rBox.AddPoint3d( sEval.Pos() ); }
+    }
+} // end sm_AddFaceExtremeFromBestSamples
+
+/*******************************************************************//**
 PURPOSE: Calculate a more precise normal axis aligned bounding box of the Face.
 
 NOTES: The returned BBox is the union of
@@ -1147,6 +1223,7 @@ SmBoolean bDebugMe=FALSE;
   SmSolutionArray sSolutions;
   SmSurfaceEval sEval( pSurface );
   SmPointClassification sPtClass(sFaceZoneTol3d, GetContext()) ;  // should be sEval UVPointZoneTol3d
+  const SmExtent3d sApproxBox = sSurfBBox;
   sSurfBBox.Init();
 
   // the six directions: +x, -x, +y, -y, +z, -z
@@ -1163,31 +1240,55 @@ SmBoolean bDebugMe=FALSE;
                                  SM_SR_ALL,
                                  sSolutions) ;
 
-      ULONG lWithin = 0;
+      // smlib-rs: lWithin counts the solutions within the face at a regular point of the
+      // surface, lRegular those anywhere: at a singular point (a pole, where a first derivative
+      // vanishes) the solver can stop short of the extreme next to it
+      ULONG lWithin = 0, lRegular = 0;
       double dFurthest = -SM_BIG_DOUBLE;
       for ( j = 0; j < sSolutions.GetSize(); j++ )
         {
           sEval.SetUV( sSolutions[j].m_vStart[0], sSolutions[j].m_vStart[1] );
           const SmPoint3d sPos = sEval.Pos();
           dFurthest = smos_Max( dFurthest, sPos.x * sDirVec.x + sPos.y * sDirVec.y + sPos.z * sDirVec.z );
+          const SmVector3d sSu = sEval.Su();
+          const SmVector3d sSv = sEval.Sv();
+          const double dScale = smos_Max( sSu.Length(), sSv.Length() );
+          const SmBoolean bSingular = ( sSu * sSv ).Length() <= 1.0e-6 * dScale * dScale;
+          if ( !bSingular )
+            { lRegular++; }
           PointClassify( sEval.GetUV(), sFaceZoneTol3d, FALSE, TRUE, sPtClass );
           if ( sPtClass.GetPointClass() != SM_PC_UNKNOWN )
-            { sSurfBBox.AddPoint3d( sPos ); lWithin++; }
+            {
+              sSurfBBox.AddPoint3d( sPos );
+              if ( !bSingular )
+                { lWithin++; }
+            }
         }
 
-      // smlib-rs: the surface's extreme lies outside the face, further than the face's edges
-      // reach by more than its tolerance: look for the face's own
-      if ( lWithin == 0 && sSolutions.GetSize() > 0 )
+      if ( lWithin > 0 )
+        { continue; }
+
+      SmExtent3d sSoFar;
+      sFaceBBox.Union( sSurfBBox, sSoFar );
+      const double dReach = ( ( idx % 2 == 0 ) ? sSoFar.GetMax()[idx / 2] : -sSoFar.GetMin()[idx / 2] ) + sFaceZoneTol3d.val;
+      if ( lRegular > 0 )
         {
-          SmExtent3d sSoFar;
-          sFaceBBox.Union( sSurfBBox, sSoFar );
-          const double dReach = ( ( idx % 2 == 0 ) ? sSoFar.GetMax()[idx / 2] : -sSoFar.GetMin()[idx / 2] ) + sFaceZoneTol3d.val;
-          // a coarse grid first: mostly the face's extreme is on its edges and nothing within
+          // smlib-rs: the surface's extreme lies outside the face, further than the face's edges
+          // reach by more than its tolerance: look for the face's own.
+          // A coarse grid first: mostly the face's extreme is on its edges and nothing within
           // it reaches further; a fine one where the coarse one found the face reaching further
           // but could not narrow it down
           if ( dFurthest > dReach
                && sm_AddFaceOwnExtreme( 9, this, pSurface, m_vUVDomain, sDirVec, dReach, sFaceZoneTol3d, sPtClass, sSurfBBox ) == SM_FEF_SAMPLED )
             { sm_AddFaceOwnExtreme( 33, this, pSurface, m_vUVDomain, sDirVec, dReach, sFaceZoneTol3d, sPtClass, sSurfBBox ); }
+        }
+      else
+        {
+          // smlib-rs: no solution, or singular points only: where the surface's approximate box
+          // reaches further than the face's box so far, solve locally from the furthest samples
+          const double dApprox = ( idx % 2 == 0 ) ? sApproxBox.GetMax()[idx / 2] : -sApproxBox.GetMin()[idx / 2];
+          if ( dApprox > dReach )
+            { sm_AddFaceExtremeFromBestSamples( 9, this, pSurface, m_vUVDomain, sDirVec, sFaceZoneTol3d, sPtClass, sSurfBBox ); }
         }
     } // end for on the six directions
 

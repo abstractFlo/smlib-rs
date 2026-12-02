@@ -51,6 +51,29 @@ NVIDIA's its SMLib is based on.
   were removed as degenerate, which on a surface with a [0, 1] domain could strip most of a
   hole's trim curve and fold the triangles round it (usd-brep issue #51). Only numerically empty
   spans are removed from a uv curve now.
+- `create_planar_faces` (`cs_create_planar_faces`) no longer makes the caller's curves the new
+  body's edge curves: dropping the curves afterwards, or the body after them, freed them twice and
+  crashed. The body now gets copies, and the curves stay the caller's.
+- `taper_extrude` of a single closed curve (a whole circle) drafted to its apex no longer crashes:
+  it read past the end of the one-curve profile (usd-brep issue #63). It gives the cone.
+- A capped `rotational_sweep` of less than a whole turn has its surface normals pointing out of
+  the solid whichever way its profile runs: for a clockwise profile they pointed in
+  (`Face::normal_at_uv` against `Face::outward_normal_at_uv`; usd-brep issue #43).
+- `boolean_union` of two capsules (balls swept along lines) meeting at right angles in a shared
+  ball out of the first one's plane no longer loses most of a capsule: the check for coincident
+  surfaces sampled the ball at a pole and took its meridian on the other capsule's cylinder for
+  coincidence (usd-brep issue #66).
+- `boolean_union` of a hollow body and a body that fills its cavity is solid throughout with the
+  hollow body as the first operand too: its material was deleted with the faces between it and the
+  cavity (volume 0 for a hollow box and its core, 1000 for the other order; usd-brep issue #50).
+- The tight bounding box (`Brep::bounding_box(true)`, `Face::bounding_box(true)`) of a sphere
+  turned off its axis reaches the sphere's full extent: the search for the surface's furthest
+  point stopped at a pole, and the box came out short (a radius of 62 turned by 11 degrees about x:
+  60.86 down instead of 62; usd-brep issue #75).
+- `Brep::scale` and `Brep::scale_about` with negative factors (a mirror) keep the body's lines,
+  circles, planes, cylinders, cones, spheres and tori where the factors are all one size (they all
+  became B-splines), and leave its surface normals pointing out of the solid as before, for
+  factors of different sizes too (they pointed in; usd-brep issue #37).
 
 ## [0.1.10] - 2026-12-02
 

@@ -3089,6 +3089,12 @@ SmBoolean bDebugMe = FALSE ;
       sSweep.SetRepetitions(nRepetitions   );
       SER(sSweep.DoSweep(pBrep, m_pRegion, &aFaces,  // note: increments unlocked mark value
                          NULL,NULL,NULL,NULL,NULL)); // 1 face high
+
+      // DoSweep only unifies the normals with the first face's, which has the profile's
+      // orientation: a clockwise profile left every surface normal pointing into the solid.
+      // Orient them outward by topology, as CreateLinearSweep does for its capped sweep.
+      SmBoolean bMaybeNotClosedSolid = FALSE;
+      SER( pBrep->OrientTrimmedSurfaces( TRUE, bMaybeNotClosedSolid, FALSE ));
     }
   else 
     {
@@ -3593,9 +3599,11 @@ static SmStatus sm_CreateRuledSurfaceFromOffsetCurve
       return SM_ERR;
 
   // test for sliver surface (based on Face->IsDegenerate)
+  // Each side is measured over its own interval: crCurves holds the input curves, and a single
+  // closed curve (a whole circle drafted to its apex) has no crCurves[1].
   if ( // both sides of a ruled surface are very small, delete it.
-    (sTheseCurves[0]->ApproximateLength(crCurves[0]->GetNaturalInterval() , 3) < 2.*dBrepTol)
-     && (sTheseCurves[1]->ApproximateLength(crCurves[1]->GetNaturalInterval() , 3) < 2.*dBrepTol) )
+    (sTheseCurves[0]->ApproximateLength(sTheseCurves[0]->GetNaturalInterval() , 3) < 2.*dBrepTol)
+     && (sTheseCurves[1]->ApproximateLength(sTheseCurves[1]->GetNaturalInterval() , 3) < 2.*dBrepTol) )
     {
       // skip sliver faces - leaving gaps in the final Brep but avoiding sliver faces
       return SM_ERR;

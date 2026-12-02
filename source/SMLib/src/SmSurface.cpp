@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmSurface.cpp
@@ -7653,6 +7654,27 @@ SmBoolean bDebugMe = FALSE;
               // just use an end point.
               dT0 = rSol.m_vStart[0];
               dT1 = rSol.m_vStart[1];
+
+              // A range solution (two boundary curves overlapping) is checked in the middle of the overlap, not at its start: the start
+              // is often a seam end or a pole, where a surface's first derivatives vanish and the shape check below means nothing (a
+              // sphere's seam meridian lying on a cylinder tangent to it along a great circle was taken for coincidence that way, and
+              // boolean_union then dropped most of a capsule). The other curve's parameter is found by dropping the 3D midpoint onto it
+              // (the two curves' parameterizations need not correspond).
+              if ( rSol.m_eSolutionType != SM_ST_SINGLE_VALUE )
+                {
+                  double dMid0 = 0.5 * ( rSol.m_vStart[0] + rSol.m_vEnd[0] );
+                  SmPoint3d sMidPt;
+                  SmBoolean bDropped = FALSE;
+                  double dMid1 = dT1, dMidDist = SM_BIG_DOUBLE;
+                  if (   pCrv0->EvaluatePoint( dMid0, sMidPt ) == SM_SUCCESS
+                      && pCrv1->DropPoint( sCrvDom1, sMidPt, NULL, dThisXSectTol3d, NULL, bDropped, dMid1, dMidDist ) == SM_SUCCESS
+                      && bDropped
+                      && dMidDist <= dThisXSectTol3d )
+                    {
+                      dT0 = dMid0;
+                      dT1 = dMid1;
+                    }
+                }
 
               // Get the surface uv's from the edge curve params.
               // Also, while we're doing these switches, set sUVBinorm0/1
@@ -30099,9 +30121,17 @@ SmStatus smsurf_CheckShapeMatch( SmVector3d sPVV0[3][3], // in: surface eval mat
 
   // Next check normals (order 1).
   SmVector3d sNorm0 = sPVV0[1][0] * sPVV0[0][1];
-  SER( sNorm0.Unitize() );
-
   SmVector3d sNorm1 = sPVV1[1][0] * sPVV1[0][1];
+
+  // At a pole or other singular point a first derivative vanishes: the normal and the normal curvatures below cannot be formed, and a
+  // match there proves nothing. Report no match (the caller looks for evidence elsewhere).
+  double dScale0 = smos_Max( sPVV0[1][0].Length(), sPVV0[0][1].Length() );
+  double dScale1 = smos_Max( sPVV1[1][0].Length(), sPVV1[0][1].Length() );
+  if (   sNorm0.Length() <= 1.0e-6 * dScale0 * dScale0
+      || sNorm1.Length() <= 1.0e-6 * dScale1 * dScale1 )
+    { return SM_SUCCESS; }
+
+  SER( sNorm0.Unitize() );
   SER( sNorm1.Unitize() );
 
   if ( ! sNorm1.IsParallelTo( sNorm0, SM_RAD2DEG( dAngTolRad ) ) )

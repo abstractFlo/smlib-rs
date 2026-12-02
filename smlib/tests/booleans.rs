@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Booleans whose results once came out wrong.
+
+use smlib::*;
+
+fn volume(body: &Brep) -> f64 {
+    body.volume(1e-6).unwrap()
+}
+
+/// A capsule of radius 1 from `a` to `b`: a ball swept along the line between them.
+fn capsule(a: Point, b: Point) -> Brep {
+    let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+    let profile = vec![
+        create_arc([length, 0.0, 0.0], 1.0, 0.0, 90.0).unwrap(),
+        create_line_segment([length, 1.0, 0.0], [0.0, 1.0, 0.0]).unwrap(),
+        create_arc([0.0, 0.0, 0.0], 1.0, 90.0, 180.0).unwrap(),
+        create_line_segment([-1.0, 0.0, 0.0], [length + 1.0, 0.0, 0.0]).unwrap(),
+    ];
+    let mut body = rotational_sweep(&profile, [0.0; 3], [1.0, 0.0, 0.0], 360.0, false).unwrap();
+    let x = [(b[0] - a[0]) / length, (b[1] - a[1]) / length, (b[2] - a[2]) / length];
+    let mut y = if x[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let along = y[0] * x[0] + y[1] * x[1] + y[2] * x[2];
+    (0..3).for_each(|index| y[index] -= along * x[index]);
+    let norm = (y[0] * y[0] + y[1] * y[1] + y[2] * y[2]).sqrt();
+    (0..3).for_each(|index| y[index] /= norm);
+    body.transform(a, x, y).unwrap();
+    body
+}
+
+/// Two capsules of length 10 meeting at right angles in a shared ball, in and out of the plane of
+/// the first: the shape check that tells coincident surfaces apart sampled a pole of a ball, took
+/// its meridian on the other capsule's cylinder for coincidence, and the union lost most of a
+/// capsule (35.34, less than one).
+#[test]
+fn union_of_capsules_meeting_at_a_ball() {
+    thread::start();
+    let pi = std::f64::consts::PI;
+    let one = 10.0 * pi + 4.0 / 3.0 * pi;
+    // what the two share: the ball, and a quarter of the bicylinder of their cylinders
+    let expected = 2.0 * one - pi - 4.0 / 3.0;
+    let pairs = [
+        ([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]),
+        ([10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [10.0, 10.0, 0.0], [10.0, 10.0, 10.0]),
+        ([10.0, 10.0, 0.0], [10.0, 10.0, 10.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]),
+    ];
+    for (a, b, c, d) in pairs {
+        let union = boolean_union(capsule(a, b), capsule(c, d)).unwrap();
+        assert!(union.is_manifold_solid());
+        let got = volume(&union);
+        assert!((got - expected).abs() < 1e-3, "{a:?}-{b:?} with {c:?}-{d:?}: volume {got}, expected {expected}");
+    }
+    thread::bury();
+}
+
+fn cube(origin: Point, size: f64) -> Brep {
+    create_box(origin, size, size, size).unwrap()
+}
+
+/// A box of 10 with a cavity of 6 inside it.
+fn hollow_box() -> Brep {
+    boolean_difference(cube([0.0; 3], 10.0), cube([2.0; 3], 6.0)).unwrap()
+}
+
+/// A union that fills a cavity exactly is solid throughout, whichever operand comes first: with
+/// the hollow body first, its material region was deleted with the faces between it and the void.
+#[test]
+fn union_filling_a_cavity() {
+    thread::start();
+    let with_other_box = || boolean_union(hollow_box(), cube([20.0, 0.0, 0.0], 10.0)).unwrap();
+    let cases: [(&str, Brep, Brep, f64, (i64, i64)); 4] = [
+        ("hollow box with its core", hollow_box(), cube([2.0; 3], 6.0), 1000.0, (1, 0)),
+        ("core with the hollow box", cube([2.0; 3], 6.0), hollow_box(), 1000.0, (1, 0)),
+        ("hollow and other box with the core", with_other_box(), cube([2.0; 3], 6.0), 2000.0, (2, 0)),
+        ("core with the hollow and other box", cube([2.0; 3], 6.0), with_other_box(), 2000.0, (2, 0)),
+    ];
+    for (name, first, second, expected, census) in cases {
+        let union = boolean_union(first, second).unwrap();
+        assert_eq!(union.material_census().unwrap(), census, "{name}");
+        let got = volume(&union);
+        assert!((got - expected).abs() < 1e-6 * expected, "{name}: volume {got}, expected {expected}");
+    }
+    thread::bury();
+}
