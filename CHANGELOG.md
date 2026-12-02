@@ -37,6 +37,10 @@ NVIDIA's its SMLib is based on.
 - Where the 3D lengths of a surface patch still choose its split direction, they are compared
   as lengths: the test weighed squared derivatives by plain parameter ranges, so a patch whose
   ranges differ was split in the wrong direction. No mesh of our test bodies changes.
+- A piece of a seam edge that lost its uv curve when the mesher split it is placed on the side
+  of the seam its neighbours are on, so it can no longer add a strip across the whole face and a
+  triangle through the body (usd-brep issue #54; not seen on our tessellation path, where such
+  pieces keep their curves).
 
 ## [0.1.10] - 2026-12-02
 

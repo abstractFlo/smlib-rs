@@ -1608,6 +1608,18 @@ SmStatus sms_FillGapUVWithPolyEdge
 
 } // end sms_FillGapUVWithPolyEdge
 
+// TRUE when the straight UV segment between two UV points of one vertex leaves the vertex in 3D, i.e. when
+// the points are two copies of the vertex across the seam of a periodic surface rather than two points of a
+// pole (or the same point). Used by SmTess::MakePolygon on edgeuses without a UV trim curve.
+static SmBoolean sms_UVJumpCrossesSurface(const SmSurface * pSurface, const SmPoint3d & crUV0, const SmPoint3d & crUV1, double dTolerance)
+{
+  SmPoint3d sP0, sPM;
+  if (   SM_SUCCESS != pSurface->EvaluatePoint(SmPoint2d(crUV0.x, crUV0.y), sP0)
+      || SM_SUCCESS != pSurface->EvaluatePoint(SmPoint2d((crUV0.x + crUV1.x) / 2.0, (crUV0.y + crUV1.y) / 2.0), sPM))
+    { return FALSE ; }
+  return (sP0.DistanceBetween(sPM) > 100.0 * dTolerance) ? TRUE : FALSE ;
+}
+
 /*******************************************************************//**
 PURPOSE: Make a PolyBrep (with 1 PolyFace) that approximates
          pFace->pLoop->pEdge->UVTrimCurves with UVSpace PolyEdges.
@@ -1964,6 +1976,29 @@ SmStatus SmTess::MakePolygon
               {
                   SER(pEdgeuse->NormalizedEvaluate(0.0, TRUE, sStartUV)); // TRUE = UV Eval, FALSE = 3d Eval
                   SER(pEdgeuse->NormalizedEvaluate(1.0, TRUE, sEndUV)); // TRUE = UV Eval, FALSE = 3d Eval
+              }
+              else
+              {
+                  // An edgeuse without a UV trim curve (a piece of a seam edge whose split lost it): its
+                  // vertexuse UV points may lie on the other side of the period, as a vertex on the seam of
+                  // a periodic surface has a UV point for each side. The loop is the reference then: the
+                  // piece starts where the previous one ended and ends where the UV trim curve of the next
+                  // edgeuse starts. Trusting the vertexuse point adds a filler polyedge across the whole
+                  // period and the polygon folds. Only a jump that crosses the surface in 3D is replaced: at
+                  // a pole the jump is a point in 3D, and its filler along the pole is needed.
+                  SmEdgeuse* pNextEdgeuse = sEdgeuses[(jj + 1) % lNumEdgeuses];
+                  if (jj > 0 && pStartVertex == pPrevEndVertex
+                      && sms_UVJumpCrossesSurface(pSurface, sPrevEndUV, sStartUV, dTolerance))
+                  {
+                      sStartUV = sPrevEndUV;
+                  }
+                  SmPoint3d sNextStartUV;
+                  if (pNextEdgeuse->GetUVTrimCurve() && pNextEdgeuse->GetVertexuse()->GetVertex() == pEndVertex
+                      && SM_SUCCESS == pNextEdgeuse->NormalizedEvaluate(0.0, TRUE, sNextStartUV)
+                      && sms_UVJumpCrossesSurface(pSurface, sEndUV, sNextStartUV, dTolerance))
+                  {
+                      sEndUV = sNextStartUV;
+                  }
               }
 
 #ifdef SM_DEBUG_CODE
