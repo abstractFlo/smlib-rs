@@ -58,3 +58,43 @@ fn a_face_trimmed_off_its_surfaces_lowest_point_still_reaches_its_own() {
     let (low, _) = body.bounding_box(true).unwrap();
     assert!((low[2] - lowest[underside]).abs() < 1e-3, "the body's tight box from {} down", low[2]);
 }
+
+/// A unit vector turned about `axis` by `degrees` (Rodrigues).
+fn turned(vector: Vector, axis: Vector, degrees: f64) -> Vector {
+    let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    let k = [axis[0] / length, axis[1] / length, axis[2] / length];
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let along = k[0] * vector[0] + k[1] * vector[1] + k[2] * vector[2];
+    let cross = [k[1] * vector[2] - k[2] * vector[1], k[2] * vector[0] - k[0] * vector[2], k[0] * vector[1] - k[1] * vector[0]];
+    [0, 1, 2].map(|index| vector[index] * cos + cross[index] * sin + k[index] * along * (1.0 - cos))
+}
+
+/// A body's tight box reaches as far as the body does, never less, and no further than `slack`.
+fn assert_box(name: &str, body: &Brep, low: [f64; 3], high: [f64; 3], slack: f64) {
+    let (box_low, box_high) = body.bounding_box(true).unwrap();
+    for index in 0..3 {
+        assert!(box_low[index] <= low[index] + 1e-9 && box_high[index] >= high[index] - 1e-9, "{name}: box {box_low:?} {box_high:?} inside the body's {low:?} {high:?}");
+        assert!(box_low[index] >= low[index] - slack && box_high[index] <= high[index] + slack, "{name}: box {box_low:?} {box_high:?} past the body's {low:?} {high:?}");
+    }
+}
+
+/// A sphere or torus turned off its axis: the solver stopped at the sphere's pole, which it took for
+/// the furthest point, and the box came out short (a radius of 62 turned by 11 degrees: 60.86 down).
+#[test]
+fn a_turned_sphere_and_torus_reach_their_full_extent() {
+    thread::start();
+    for axis in [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.3, -0.5, 0.8]] {
+        for degrees in [0.0, 0.5, 1.0, 5.0, 11.0, 30.0, 45.0, 89.5, 137.0] {
+            let mut sphere = create_sphere([0.0; 3], 62.0).unwrap();
+            sphere.rotate([0.0; 3], axis, degrees).unwrap();
+            assert_box(&format!("sphere turned {degrees} about {axis:?}"), &sphere, [-62.0; 3], [62.0; 3], 1e-6);
+            let mut torus = create_torus([0.0; 3], 10.0, 3.0).unwrap();
+            torus.rotate([0.0; 3], axis, degrees).unwrap();
+            // along each axis the torus reaches its major radius times the sine of the angle
+            // between that axis and its own, plus its minor radius
+            let own = turned([0.0, 0.0, 1.0], axis, degrees);
+            let reach = own.map(|along| 10.0 * (1.0 - along * along).max(0.0).sqrt() + 3.0);
+            assert_box(&format!("torus turned {degrees} about {axis:?}"), &torus, reach.map(|value| -value), reach, 1e-6);
+        }
+    }
+}

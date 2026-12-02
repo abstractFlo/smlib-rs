@@ -25,6 +25,10 @@ NVIDIA's its SMLib is based on.
 - `boolean_union` of a hollow body and a body that fills its cavity is solid throughout with the
   hollow body as the first operand too: its material was deleted with the faces between it and the
   cavity (volume 0 for a hollow box and its core, 1000 for the other order).
+- The tight bounding box (`Brep::bounding_box(true)`, `Face::bounding_box(true)`) of a sphere
+  turned off its axis reaches the sphere's full extent: the search for the surface's furthest
+  point stopped at a pole, and the box came out short (a radius of 62 turned by 11 degrees about x:
+  60.86 down instead of 62).
 
 ## [0.1.10] - 2026-12-02
 
