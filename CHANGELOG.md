@@ -8,6 +8,12 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- `create_planar_faces` (`cs_create_planar_faces`) no longer makes the caller's curves the new
+  body's edge curves: dropping the curves afterwards, or the body after them, freed them twice and
+  crashed. The body now gets copies, and the curves stay the caller's.
+
 ## [0.1.10] - 2026-12-02
 
 Based on NVIDIA usd-brep 1.0.2.

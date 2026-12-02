@@ -607,6 +607,7 @@ pub fn pipe_sweep(path: &Curve, radius: f64, cap: bool) -> Result<Brep> {
     solid(|out| unsafe { ffi::cs_pipe_sweep(path.raw.as_ptr(), radius, cap as c_int, out) })
 }
 
+/// Planar faces bounded by the curves (copied, not used up).
 pub fn create_planar_faces(curves: &[Curve]) -> Result<Brep> {
     let raw = curve_pointers(curves);
     solid(|out| unsafe { ffi::cs_create_planar_faces(raw.as_ptr(), raw.len(), out) })

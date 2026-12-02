@@ -1141,8 +1141,43 @@ int cs_pipe_sweep(const CsCurve* path, double radius, int cap, CsBrep** result)
 
 int cs_create_planar_faces(CsCurve* const* curves, size_t count, CsBrep** result)
 {
-    const SmTArray<SmCurve*> list = curveList(curves, count);
-    CS_SOLID("SmApiCreatePlanarFaces", SmApiCreatePlanarFaces(list, made))
+    *result = nullptr;
+    CS_TRY
+    // SmApiCreatePlanarFaces makes the curves it is given its new edges' curves (they are the
+    // body's on success, still the caller's on failure): it gets copies, so the caller's
+    // curves stay the caller's either way
+    struct Copies
+    {
+        SmTArray<SmCurve*> list;
+        bool kept = false;
+        ~Copies()
+        {
+            if (!kept)
+                for (ULONG index = 0; index < list.GetSize(); ++index)
+                    delete list[index];
+        }
+    } copies;
+    {
+        // a copy shares no attribute with its source, as cs_curve_copy's
+        SmStandaloneCopyScope standalone;
+        for (size_t index = 0; index < count; ++index)
+        {
+            SmCurve* copy = nullptr;
+            const SmStatus status = asCurve(curves[index])->Copy(*SmApiGetOrCreateContext(), copy);
+            if (status != SM_SUCCESS || copy == nullptr)
+            {
+                delete copy;
+                return fail("SmCurve::Copy", status != SM_SUCCESS ? status : SM_ERR_NULL_POINTER);
+            }
+            copies.list.Add(copy);
+        }
+    }
+    SmBrep* made = nullptr;
+    CS_CHECK("SmApiCreatePlanarFaces", SmApiCreatePlanarFaces(copies.list, made));
+    copies.kept = true;
+    *result = reinterpret_cast<CsBrep*>(made);
+    return 0;
+    CS_CATCH("SmApiCreatePlanarFaces")
 }
 
 int cs_taper_extrude(CsCurve* const* curves, size_t count, double height, double draftDeg, int capEnds, int filletCorner, CsBrep** result)
