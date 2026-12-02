@@ -24,6 +24,15 @@ fn heal_sliver_strip_of_a_fillet_corner() {
 }
 
 #[test]
+fn heal_cone_with_a_touching_pocket() {
+    // the seams of the two cone faces went through a corner where the pocket touches the circle,
+    // and no seam edge was inserted: 280 edges, 196 vertices
+    let (counts, solid) = read_case("heal-cone-with-a-touching-pocket");
+    assert_eq!(counts, (109, 286, 200));
+    assert!(solid);
+}
+
+#[test]
 fn heal_hole_corner_on_a_seam() {
     // the cylinder face whose hole has a corner on the seam got no seam edge: 595 edges
     let (counts, solid) = read_case("heal-hole-corner-on-a-seam");
