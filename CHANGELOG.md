@@ -8,6 +8,14 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- A mirrored body with a cavity inside (scaled by -1, as a mirror is made) meshes its cavity the
+  right way round, and `Face::outward_normal_at_uv` points out of the material on the cavity's
+  faces: both took "not the infinite region" for the body's inside, which the reflection made
+  true of the cavity, so its triangles were wound inside out (a mesh volume of 8.79 for a body of
+  7.21). They now go by whether the region is a void.
+
 ## [0.1.10] - 2026-12-02
 
 Based on NVIDIA usd-brep 1.0.2.

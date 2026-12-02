@@ -6571,7 +6571,13 @@ SmStatus SmTess::OutputToPolyBrep
   SmPolyBrep     * pFPB_PolyBrep = (pSC != NULL) ? pSC->mTS_pPolyBrep : NULL ;
   SmFaceuse      * pFU           = pFace->GetUpwardFaceuse();
   double           dTolerance    = pFace->GetBrep()->GetTolerance();
-  SmBoolean        bReverse      = (pFU->GetShell()->GetRegion() != pFace->GetBrep()->GetInfiniteRegion() ) ? TRUE : FALSE;
+  // The upward faceuse (on the side the surface normal points to) lies in the region its normal points into: the
+  // triangles follow the surface normal when that region is a void (the infinite region, or a cavity inside the
+  // part), and are wound the other way when it is the part's inside. Testing for the infinite region alone wound
+  // the faces of a cavity inside out once a reflection had swapped their faceuses. A region whose void flag is
+  // UNSURE counts as the inside, as every region but the infinite one did before.
+  const SmRegion * pFURegion     = pFU->GetShell()->GetRegion();
+  SmBoolean        bReverse      = (pFURegion == pFace->GetBrep()->GetInfiniteRegion() || pFURegion->IsVoid() == TRUE) ? FALSE : TRUE;
 
   // increment and lock an unlocked mark
   SmNewMarkAndLock sMarkLock( pFace->GetContext(), SM_MT_ALLMARKS) ; // increment and lock any unlocked mark
@@ -7289,7 +7295,8 @@ SmStatus SmTess::OutputFacePolygons
   // locals
   SmSurface      * pSurf           = pFace->GetSurface();
   SmFaceuse      * pFU             = pFace->GetUpwardFaceuse();
-  SmBoolean        bReverse        = (pFU->GetShell()->GetRegion() != pFace->GetBrep()->GetInfiniteRegion() ) ? TRUE : FALSE;
+  const SmRegion * pFURegion       = pFU->GetShell()->GetRegion();
+  SmBoolean        bReverse        = (pFURegion == pFace->GetBrep()->GetInfiniteRegion() || pFURegion->IsVoid() == TRUE) ? FALSE : TRUE; // see SmTess::OutputToPolyBrep
   ULONG            lIndexCnt       = 0 ;
   //SmExtent3d       sFaceBBox ;
   //pFace->CalculateBoundingBox(sFaceBBox) ;

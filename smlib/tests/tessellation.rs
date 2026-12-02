@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Meshes that once came out folded or inside out, each checked against its body: by area,
+//! volume, winding and closure.
+
+use smlib::*;
+
+type Point3 = [f64; 3];
+
+fn sub(a: Point3, b: Point3) -> Point3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: Point3, b: Point3) -> Point3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn dot(a: Point3, b: Point3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// What a mesh says about its body.
+struct Measured {
+    /// triangle area by face index
+    area: Vec<f64>,
+    /// area of the triangles whose winding opposes the surface normals the mesh gives at their
+    /// corners, by face index
+    inverted: Vec<f64>,
+    /// signed volume of the triangles as they are wound
+    volume: f64,
+    /// directed edges without their reverse: 0 for a closed mesh
+    open_edges: usize,
+    /// centroid and normal (as wound, not unit) of each face's largest triangle
+    largest: Vec<Option<(Point3, Point3)>>,
+}
+
+fn measure(body: &Brep, mesh: &Mesh) -> Measured {
+    let (points, normals, stream, faces) = (mesh.points(), mesh.normals(), mesh.stream(), mesh.face_ids());
+    let point = |index: i32| {
+        let at = 3 * index as usize;
+        [points[at] as f64, points[at + 1] as f64, points[at + 2] as f64]
+    };
+    let mut measured = Measured { area: vec![0.0; body.face_count()], inverted: vec![0.0; body.face_count()], volume: 0.0, open_edges: 0, largest: vec![None; body.face_count()] };
+    let mut largest_area = vec![0.0; body.face_count()];
+    let mut edges = std::collections::HashSet::new();
+    let (mut position, mut polygon, mut corner) = (0, 0, 0);
+    while position < stream.len() {
+        let size = stream[position] as usize;
+        let corners = &stream[position + 1..position + 1 + size];
+        let face = faces[polygon];
+        assert!(face >= 0, "a polygon of no face");
+        let mut normal = [0.0; 3];
+        for offset in 0..size {
+            for axis in 0..3 {
+                normal[axis] += normals[3 * (corner + offset) + axis] as f64;
+            }
+            edges.insert((corners[offset], corners[(offset + 1) % size]));
+        }
+        for fan in 1..size - 1 {
+            let (a, b, c) = (point(corners[0]), point(corners[fan]), point(corners[fan + 1]));
+            let twice = cross(sub(b, a), sub(c, a));
+            let area = 0.5 * dot(twice, twice).sqrt();
+            measured.area[face as usize] += area;
+            if dot(twice, normal) < 0.0 {
+                measured.inverted[face as usize] += area;
+            }
+            measured.volume += dot(a, cross(b, c)) / 6.0;
+            if area > largest_area[face as usize] {
+                largest_area[face as usize] = area;
+                let centroid = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0];
+                measured.largest[face as usize] = Some((centroid, twice));
+            }
+        }
+        position += 1 + size;
+        polygon += 1;
+        corner += size;
+    }
+    measured.open_edges = edges.iter().filter(|(a, b)| !edges.contains(&(*b, *a))).count();
+    measured
+}
+
+fn quality(chord: f64, angle_deg: f64) -> Tessellation {
+    Tessellation { chord, curve_angle_deg: angle_deg, surface_angle_deg: angle_deg, allow_partial: true, ..Default::default() }
+}
+
+/// A closed mesh with the body's volume, no triangle wound against its face, each face's area
+/// within `relative` of the face's own.
+fn assert_faithful(name: &str, body: &Brep, settings: &Tessellation, relative: f64) {
+    let mesh = body.tessellate(settings).unwrap();
+    assert_eq!(mesh.failed_faces, 0, "{name}: faces failed");
+    let measured = measure(body, &mesh);
+    assert_eq!(measured.open_edges, 0, "{name}: the mesh is open");
+    let volume = body.volume(1e-8).unwrap();
+    assert!((measured.volume - volume).abs() <= relative * volume, "{name}: mesh volume {} against {volume}", measured.volume);
+    for (index, face) in body.faces().iter().enumerate() {
+        let exact = face.area(1e-8).unwrap();
+        assert!((measured.area[index] - exact).abs() <= relative * exact, "{name}: face {index} meshed as {} against {exact}", measured.area[index]);
+        assert_eq!(measured.inverted[index], 0.0, "{name}: face {index} has triangles wound against it");
+    }
+}
+
+/// A box with a cavity and its mirror image: a scale by -1 in every axis, then a half turn about x.
+fn box_with_cavity_and_mirror() -> (Brep, Brep) {
+    let outer = create_box([2.0, -1.0, 0.0], 2.0, 2.0, 2.0).unwrap();
+    let cavity = create_cylinder([3.0, 0.0, 0.5], 0.5, 1.0).unwrap();
+    let body = boolean_difference(outer, cavity).unwrap();
+    let mut mirror = body.copy().unwrap();
+    mirror.scale([-1.0, -1.0, -1.0]).unwrap();
+    mirror.rotate([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 180.0).unwrap();
+    (body, mirror)
+}
+
+/// usd-brep issue #68: a mirrored body's cavity came out wound inside out (mesh volume 8.785
+/// against 7.215), and its faces' outward normals pointed into the material.
+#[test]
+fn mirrored_cavity_wound_outward() {
+    thread::start();
+    let (body, mirror) = box_with_cavity_and_mirror();
+    for (name, body) in [("body", &body), ("mirror", &mirror)] {
+        let settings = quality(1e-3, 3.0);
+        assert_faithful(name, body, &settings, 1e-3);
+        let measured = measure(body, &body.tessellate(&settings).unwrap());
+        for (index, face) in body.faces().iter().enumerate() {
+            let (centroid, wound) = measured.largest[index].expect("every face meshed");
+            let (_, uv, _) = face.surface().closest_point(centroid).unwrap();
+            let [u, v] = uv.expect("a point on the surface has uv");
+            let outward = face.outward_normal_at_uv(u, v).unwrap();
+            assert!(dot(outward, wound) > 0.0, "{name}: face {index}'s outward normal opposes its triangles");
+        }
+    }
+    drop((body, mirror));
+    thread::bury();
+}
