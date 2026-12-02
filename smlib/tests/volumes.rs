@@ -61,6 +61,45 @@ fn volume_alone_within_its_accuracy() {
     thread::bury();
 }
 
+/// Without an origin, the moments are about the centroid: shifted there from one integration, they
+/// are those of a second integration about the centroid, and the closed forms.
+#[test]
+fn mass_properties_about_the_centroid() {
+    thread::start();
+    let density = 2.5;
+    let cylinder = create_cylinder([100.0, -40.0, 7.0], 5.0, 10.0).unwrap();
+    let mass = density * PI * 25.0 * 10.0;
+    let properties = cylinder.mass_properties(1e-8, density, None).unwrap();
+    assert!(relative_error(properties.mass, mass) < 1e-8);
+    let centroid = [100.0, -40.0, 12.0];
+    for axis in 0..3 {
+        assert!((properties.centroid[axis] - centroid[axis]).abs() < 1e-6, "centroid {:?}", properties.centroid);
+    }
+    let across = mass * (3.0 * 25.0 + 100.0) / 12.0;
+    let along = mass * 25.0 / 2.0;
+    for (moment, exact) in properties.moments_of_inertia.iter().zip([across, across, along]) {
+        assert!(relative_error(*moment, exact) < 1e-7, "moments {:?}", properties.moments_of_inertia);
+    }
+    for product in properties.products_of_inertia {
+        assert!(product.abs() < 1e-7 * along, "products {:?}", properties.products_of_inertia);
+    }
+
+    let mut torus = create_torus([5.0, -3.0, 2.0], 10.0, 3.0).unwrap();
+    torus.rotate([0.0, 0.0, 0.0], [1.0, 1.0, 0.0], 30.0).unwrap();
+    for accuracy in [1e-4, 1e-6] {
+        let shifted = torus.mass_properties(accuracy, density, None).unwrap();
+        let again = torus.mass_properties(accuracy, density, Some(shifted.centroid)).unwrap();
+        let scale = shifted.moments_of_inertia.iter().fold(0.0f64, |largest, moment| largest.max(moment.abs()));
+        for axis in 0..3 {
+            assert!((shifted.moments_of_inertia[axis] - again.moments_of_inertia[axis]).abs() < 1e-12 * scale);
+            assert!((shifted.products_of_inertia[axis] - again.products_of_inertia[axis]).abs() < 1e-12 * scale);
+        }
+        assert_eq!(shifted.volume, again.volume);
+    }
+    drop((cylinder, torus));
+    thread::bury();
+}
+
 /// As above, for the rim of a hole through a plate.
 #[test]
 fn chamfered_hole_rim() {

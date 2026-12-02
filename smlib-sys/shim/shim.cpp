@@ -353,14 +353,18 @@ int cs_brep_mass_properties(const CsBrep* value, double accuracy, double density
     SmVector3d moments, products;
     if (!origin)
     {
+        // The binding integrates a second time about the centroid the first run found. One run
+        // about the middle of the box does: with d = centroid - middle, the integral of
+        // (a - middle_a)(b - middle_b) dm is the one about the centroid plus mass d_a d_b, the
+        // first moments about the centroid being zero.
         SmPoint3d low, high;
         CS_CHECK("SmApiBrepBoundingBox", SmApiBrepBoundingBox(asBrep(value), FALSE, low, high));
         const SmPoint3d middle(0.5 * (low.x + high.x), 0.5 * (low.y + high.y), 0.5 * (low.z + high.z));
-        double firstArea = 0.0, firstVolume = 0.0, firstMass = 0.0;
-        SmVector3d firstMoments, firstProducts;
-        CS_CHECK("SmApiBrepComputeMassProperties", SmApiBrepComputeMassProperties(asBrep(value), accuracy, density, middle, firstArea, firstVolume, firstMass, centroid, firstMoments, firstProducts));
-        SmPoint3d again;
-        CS_CHECK("SmApiBrepComputeMassProperties", SmApiBrepComputeMassProperties(asBrep(value), accuracy, density, centroid, area, volume, mass, again, moments, products));
+        SmVector3d aboutMiddle, productsAboutMiddle;
+        CS_CHECK("SmApiBrepComputeMassProperties", SmApiBrepComputeMassProperties(asBrep(value), accuracy, density, middle, area, volume, mass, centroid, aboutMiddle, productsAboutMiddle));
+        const double dx = centroid.x - middle.x, dy = centroid.y - middle.y, dz = centroid.z - middle.z;
+        moments = aboutMiddle - SmVector3d(mass * (dy * dy + dz * dz), mass * (dx * dx + dz * dz), mass * (dx * dx + dy * dy));
+        products = productsAboutMiddle - SmVector3d(mass * dy * dz, mass * dz * dx, mass * dx * dy);
     }
     else
     {

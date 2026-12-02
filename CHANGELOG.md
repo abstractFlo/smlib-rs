@@ -14,6 +14,9 @@ NVIDIA's its SMLib is based on.
   faster (a body with a B-spline face of 519 spans: 10 ms instead of 12 s). Its result keeps to
   the accuracy asked for but is no longer the volume `mass_properties` gives to the last digit
   (a torus at accuracy 1e-6: 1.1e-6 apart).
+- `Brep::mass_properties` without an origin integrates once and moves the moments to the centroid
+  with the parallel axis theorem, instead of integrating a second time about the centroid: twice
+  as fast, the same results to round-off.
 
 ### Fixed
 
