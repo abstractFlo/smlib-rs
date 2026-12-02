@@ -3674,8 +3674,8 @@ static constexpr SmBoolean bLogMe = FALSE ;
               N_SrfGetParameterBounds(pSur, &us, &ue, &vs, &ve) ;
               N_SrfDerivs(pSur, (us+ue)/2.0, (vs+ve)/2.0, NL_LEFT, NL_LEFT, TRUE, 1, 1, SD) ;
                   
-              // split the longer direction
-              if ( aDerivs[2].LengthSquared()*(ue-us) < aDerivs[1].LengthSquared()*(ve-vs) )
+              // split the longer direction: |Du| (ue-us) against |Dv| (ve-vs), compared squared
+              if ( aDerivs[2].LengthSquared()*(ue-us)*(ue-us) < aDerivs[1].LengthSquared()*(ve-vs)*(ve-vs) )
                 { eSubdivideDirection = SM_SP_V; }
             }
 

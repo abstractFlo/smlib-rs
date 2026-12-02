@@ -34,6 +34,9 @@ NVIDIA's its SMLib is based on.
   the points of the other, and could be meshed as a fan across the ring (usd-brep issue #55). A
   chamfer ring of an imported part now meshes with 768 triangles instead of 2808 at chord 0.1,
   angle 15, and nearer its area.
+- Where the 3D lengths of a surface patch still choose its split direction, they are compared
+  as lengths: the test weighed squared derivatives by plain parameter ranges, so a patch whose
+  ranges differ was split in the wrong direction. No mesh of our test bodies changes.
 
 ## [0.1.10] - 2026-12-02
 
