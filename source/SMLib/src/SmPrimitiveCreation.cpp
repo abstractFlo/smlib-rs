@@ -3593,9 +3593,11 @@ static SmStatus sm_CreateRuledSurfaceFromOffsetCurve
       return SM_ERR;
 
   // test for sliver surface (based on Face->IsDegenerate)
+  // Each side is measured over its own interval: crCurves holds the input curves, and a single
+  // closed curve (a whole circle drafted to its apex) has no crCurves[1].
   if ( // both sides of a ruled surface are very small, delete it.
-    (sTheseCurves[0]->ApproximateLength(crCurves[0]->GetNaturalInterval() , 3) < 2.*dBrepTol)
-     && (sTheseCurves[1]->ApproximateLength(crCurves[1]->GetNaturalInterval() , 3) < 2.*dBrepTol) )
+    (sTheseCurves[0]->ApproximateLength(sTheseCurves[0]->GetNaturalInterval() , 3) < 2.*dBrepTol)
+     && (sTheseCurves[1]->ApproximateLength(sTheseCurves[1]->GetNaturalInterval() , 3) < 2.*dBrepTol) )
     {
       // skip sliver faces - leaving gaps in the final Brep but avoiding sliver faces
       return SM_ERR;

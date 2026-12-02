@@ -31,3 +31,19 @@ fn planar_faces_leave_the_curves_to_the_caller() {
     drop(copy);
     thread::bury();
 }
+
+/// A whole circle tapered to its apex is a cone (it read past the end of its one-curve profile).
+#[test]
+fn taper_of_a_whole_circle_to_its_apex() {
+    thread::start();
+    let height = 2.0f64;
+    let draft = 1.0f64.atan2(height).to_degrees();
+    let cone = std::f64::consts::PI * height / 3.0;
+    for profile in [vec![create_circle([0.0; 3], 1.0).unwrap()], vec![create_arc([0.0; 3], 1.0, 0.0, 360.0).unwrap()]] {
+        let body = taper_extrude(&profile, height, draft, 3, false).unwrap();
+        assert!(body.is_manifold_solid());
+        let volume = body.volume(1e-4).unwrap();
+        assert!((volume - cone).abs() < 1e-4 * cone, "volume {volume}, the cone's {cone}");
+    }
+    thread::bury();
+}

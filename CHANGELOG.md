@@ -13,6 +13,8 @@ NVIDIA's its SMLib is based on.
 - `create_planar_faces` (`cs_create_planar_faces`) no longer makes the caller's curves the new
   body's edge curves: dropping the curves afterwards, or the body after them, freed them twice and
   crashed. The body now gets copies, and the curves stay the caller's.
+- `taper_extrude` of a single closed curve (a whole circle) drafted to its apex no longer crashes:
+  it read past the end of the one-curve profile. It gives the cone.
 
 ## [0.1.10] - 2026-12-02
 
