@@ -113,10 +113,10 @@ fn assert_faithful(name: &str, body: &Brep, settings: &Tessellation, relative: f
     assert_eq!(mesh.failed_faces, 0, "{name}: faces failed");
     let measured = measure(body, &mesh);
     assert_eq!(measured.open_edges, 0, "{name}: the mesh is open");
-    let volume = body.volume(1e-8).unwrap();
+    let volume = body.volume(1e-6).unwrap();
     assert!((measured.volume - volume).abs() <= relative * volume, "{name}: mesh volume {} against {volume}", measured.volume);
     for (index, face) in body.faces().iter().enumerate() {
-        let exact = face.area(1e-8).unwrap();
+        let exact = face.area(1e-6).unwrap();
         assert!((measured.area[index] - exact).abs() <= relative * exact, "{name}: face {index} meshed as {} against {exact}", measured.area[index]);
         assert_eq!(measured.inverted[index], 0.0, "{name}: face {index} has triangles wound against it");
     }
@@ -152,6 +152,32 @@ fn mirrored_cavity_wound_outward() {
         }
     }
     drop((body, mirror));
+    thread::bury();
+}
+
+/// Closed bodies of every kind of surface mesh closed, wound outward, with their areas and volume.
+#[test]
+fn solids_mesh_faithfully() {
+    thread::start();
+    let mut drilled = create_box([0.0, 0.0, 0.0], 20.0, 20.0, 10.0).unwrap();
+    for (index, radius) in [2.0, 3.0, 1.5].into_iter().enumerate() {
+        drilled = boolean_difference(drilled, create_cylinder([4.0 + 6.0 * index as f64, 10.0, -1.0], radius, 12.0).unwrap()).unwrap();
+    }
+    drilled = boolean_difference(drilled, create_sphere([10.0, 10.0, 10.0], 4.0).unwrap()).unwrap();
+    let bodies = [
+        ("sphere", create_sphere([0.0, 0.0, 0.0], 5.0).unwrap()),
+        ("torus", create_torus([0.0, 0.0, 0.0], 10.0, 1.0).unwrap()),
+        ("cone with an apex", create_cone([0.0, 0.0, 0.0], 5.0, 0.0, 8.0).unwrap()),
+        ("flat cone", create_cone([0.0, 0.0, 0.0], 30.0, 29.0, 0.5).unwrap()),
+        ("partial torus", create_partial_torus([0.0, 0.0, 0.0], 8.0, 2.0, 0.0, 200.0).unwrap()),
+        ("drilled box", drilled),
+    ];
+    for (name, body) in &bodies {
+        for settings in [quality(0.01, 0.0), quality(0.05, 15.0)] {
+            assert_faithful(name, body, &settings, 0.02);
+        }
+    }
+    drop(bodies);
     thread::bury();
 }
 
