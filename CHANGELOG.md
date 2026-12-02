@@ -18,6 +18,10 @@ NVIDIA's its SMLib is based on.
 - A capped `rotational_sweep` of less than a whole turn has its surface normals pointing out of
   the solid whichever way its profile runs: for a clockwise profile they pointed in
   (`Face::normal_at_uv` against `Face::outward_normal_at_uv`).
+- `boolean_union` of two capsules (balls swept along lines) meeting at right angles in a shared
+  ball out of the first one's plane no longer loses most of a capsule: the check for coincident
+  surfaces sampled the ball at a pole and took its meridian on the other capsule's cylinder for
+  coincidence.
 
 ## [0.1.10] - 2026-12-02
 
