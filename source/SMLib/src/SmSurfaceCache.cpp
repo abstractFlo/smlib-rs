@@ -3507,7 +3507,8 @@ static SmStatus sm_MeasurePatchTwist
    double           & rdUTwistRad,    // out:
    double           & rdVTwistRad,    // out:
    double           & rdULength,      // out:
-   double           & rdVLength)      // out:
+   double           & rdVLength,      // out:
+   double             dShortestSide)  // in : sides shorter give no angle
 {
   rdTwistHeight = rdUTwistRad = rdVTwistRad = rdULength = rdVLength = 0.0 ;
 
@@ -3549,15 +3550,28 @@ static SmStatus sm_MeasurePatchTwist
 
   // u-sides 0-1 and 2-3, v-sides 0-2 and 1-3
   static const ULONG aalSide[4][2] = { {0, 1}, {2, 3}, {0, 2}, {1, 3} } ;
+  SmVector3d aChord[4] ;
+  for (ULONG ii = 0; ii < 4; ii++)
+    {
+      aChord[ii] = aPoint[aalSide[ii][1]] - aPoint[aalSide[ii][0]] ;
+      double & rdLength = (ii < 2) ? rdULength : rdVLength ;
+      rdLength = smos_Max(rdLength, aChord[ii].Length()) ;
+    }
+
+  // A patch narrower than the chord height, or than a thousandth of its length, gives no angles,
+  // and neither does a shorter side: their normals are those of a sliver of the surface where it
+  // all but collapses (a face along the tip of a sharp rib, 1e-6 wide), whose turn no split takes
+  // away, and halving for it only fills the face with blocks (a ribbed vase meshed into millions).
+  double dMinSide = smos_Max(dShortestSide, 1.0e-3 * smos_Max(rdULength, rdVLength)) ;
+  if (smos_Min(rdULength, rdVLength) < dMinSide)
+    { return SM_SUCCESS ; }
   for (ULONG ii = 0; ii < 4; ii++)
     {
       ULONG      lA      = aalSide[ii][0], lB = aalSide[ii][1] ;
-      SmVector3d sChord  = aPoint[lB] - aPoint[lA] ;
+      SmVector3d sChord  = aChord[ii] ;
       double     dChord  = sChord.Length() ;
-      double   & rdLength = (ii < 2) ? rdULength   : rdVLength ;
       double   & rdTwist  = (ii < 2) ? rdUTwistRad : rdVTwistRad ;
-      rdLength = smos_Max(rdLength, dChord) ;
-      if (!abHasNormal[lA] || !abHasNormal[lB] || dChord <= 0.0)
+      if (!abHasNormal[lA] || !abHasNormal[lB] || dChord <= 0.0 || dChord < dMinSide)
         { continue; }
 
       // the part of the normals' rotation that is about the side, not across it
@@ -3918,7 +3932,8 @@ static constexpr SmBoolean bLogMe = FALSE ;
     {
       double dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength ;
       SER(sm_MeasurePatchTwist(*m_cpSurface, pAux->m_sUVDomain,
-                               dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength)) ;
+                               dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength,
+                               m_dChordHeightTolerance)) ;
       SmBoolean bAngleFails  =    dAngTolDeg >= SM_EFF_ZERO
                                && smos_Max(dUTwistRad, dVTwistRad) > m_dAngTolRad ;
       SmBoolean bHeightFails =    dChordHeightSquared >= SM_EFF_ZERO
@@ -4317,7 +4332,7 @@ SmStatus SmSurfaceCache::SubdivideByBlock(SmTree* pTree, // in : Tree under cons
                     SmExtent2d sBlock(sUSplits[i - 1], sVSplits[j - 1], sUSplits[i], sVSplits[j]);
                     double dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength;
                     SER(sm_MeasurePatchTwist(*pSurface, sBlock, dTwistHeight, dUTwistRad, dVTwistRad, dULength,
-                                             dVLength));
+                                             dVLength, m_dChordHeightTolerance));
 
                     SmBoolean bHalveU = m_dAngTolRad > 0.0 && dUTwistRad > m_dAngTolRad;
                     SmBoolean bHalveV = m_dAngTolRad > 0.0 && dVTwistRad > m_dAngTolRad;
