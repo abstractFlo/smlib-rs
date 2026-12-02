@@ -46,6 +46,10 @@ NVIDIA's its SMLib is based on.
 - A planar face trimmed by an arc wider than 90 degrees (the end face of a partial revolve) keeps
   the exact arc as its UV trim curve instead of a fitted one, which put volumes off by up to
   2.6e-6 (a ring revolved 120 degrees) whatever accuracy was asked; now 5e-12 at 1e-9.
+- Mass properties, areas and volumes of a face whose trim curve crosses hundreds of knot spans of
+  its surface no longer fail with `SM_ERR` once the integrator's step budget runs out: the curve's
+  interval is halved until each part fits (`mass_properties` at 1e-6 of a body with a B-spline face
+  of 519 spans failed after 5 minutes; it now finishes, if slowly).
 
 ## [0.1.10] - 2026-12-02
 
