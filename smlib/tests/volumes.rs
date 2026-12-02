@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Volumes and mass properties against their closed forms.
+
+use smlib::*;
+use std::f64::consts::PI;
+
+/// The edges of `body` whose two ends both lie at height `z`.
+fn edges_at_height(body: &Brep, z: f64) -> Vec<EdgeHandle> {
+    body.edges()
+        .iter()
+        .filter(|edge| {
+            let (low, high) = edge.bounding_box(false).unwrap();
+            (low[2] - z).abs() < 1e-6 && (high[2] - z).abs() < 1e-6
+        })
+        .map(|edge| edge.handle())
+        .collect()
+}
+
+fn relative_error(value: f64, exact: f64) -> f64 {
+    (value - exact).abs() / exact.abs()
+}
+
+/// A chamfer was fitted at 4 x its edge's tolerance, its face did not close on its neighbours, and
+/// the volume of a cylinder r 5 h 10 with its top rim chamfered 1 was 3.1e-6 short.
+#[test]
+fn chamfered_cylinder_rim() {
+    thread::start();
+    let mut body = create_cylinder([0.0, 0.0, 0.0], 5.0, 10.0).unwrap();
+    let rim = edges_at_height(&body, 10.0);
+    assert_eq!(rim.len(), 1);
+    body.fillet_edges_per_edge(&rim, &[1.0], &[CrossSection::Linear], 1, 1.0).unwrap();
+    assert!(body.is_manifold_solid());
+    // the chamfer takes a triangle of 1/2 mm² around a circle through its centroid, r 5 - 1/3
+    let exact = PI * 25.0 * 10.0 - PI * (5.0 - 1.0 / 3.0);
+    let volume = body.volume(1e-8).unwrap();
+    assert!(relative_error(volume, exact) < 3e-7, "{volume} against {exact}");
+    drop(body);
+    thread::bury();
+}
+
+/// `volume` integrates the volume alone, not every mass property: it keeps to its accuracy, against
+/// the closed form and against the volume `mass_properties` integrates with everything else.
+#[test]
+fn volume_alone_within_its_accuracy() {
+    thread::start();
+    let mut torus = create_torus([5.0, -3.0, 2.0], 10.0, 3.0).unwrap();
+    torus.rotate([0.0, 0.0, 0.0], [1.0, 1.0, 0.0], 30.0).unwrap();
+    let mut ellipsoid = create_sphere([0.0, 0.0, 0.0], 4.0).unwrap();
+    ellipsoid.turn_to_nurbs().unwrap();
+    ellipsoid.scale([1.0, 2.0, 0.5]).unwrap();
+    let cases = [(torus, 2.0 * PI * PI * 10.0 * 9.0), (ellipsoid, 4.0 / 3.0 * PI * 4.0 * 8.0 * 2.0)];
+    for (body, exact) in &cases {
+        for accuracy in [1e-4, 1e-6] {
+            let volume = body.volume(accuracy).unwrap();
+            let integrated = body.mass_properties(accuracy, 1.0, None).unwrap().volume;
+            assert!(relative_error(volume, *exact) < 2.0 * accuracy, "{volume} against {exact} at {accuracy}");
+            assert!(relative_error(volume, integrated) < 2.0 * accuracy, "{volume} against {integrated} at {accuracy}");
+        }
+    }
+    drop(cases);
+    thread::bury();
+}
+
+/// Without an origin, the moments are about the centroid: shifted there from one integration, they
+/// are those of a second integration about the centroid, and the closed forms.
+#[test]
+fn mass_properties_about_the_centroid() {
+    thread::start();
+    let density = 2.5;
+    let cylinder = create_cylinder([100.0, -40.0, 7.0], 5.0, 10.0).unwrap();
+    let mass = density * PI * 25.0 * 10.0;
+    let properties = cylinder.mass_properties(1e-8, density, None).unwrap();
+    assert!(relative_error(properties.mass, mass) < 1e-8);
+    let centroid = [100.0, -40.0, 12.0];
+    for axis in 0..3 {
+        assert!((properties.centroid[axis] - centroid[axis]).abs() < 1e-6, "centroid {:?}", properties.centroid);
+    }
+    let across = mass * (3.0 * 25.0 + 100.0) / 12.0;
+    let along = mass * 25.0 / 2.0;
+    for (moment, exact) in properties.moments_of_inertia.iter().zip([across, across, along]) {
+        assert!(relative_error(*moment, exact) < 1e-7, "moments {:?}", properties.moments_of_inertia);
+    }
+    for product in properties.products_of_inertia {
+        assert!(product.abs() < 1e-7 * along, "products {:?}", properties.products_of_inertia);
+    }
+
+    let mut torus = create_torus([5.0, -3.0, 2.0], 10.0, 3.0).unwrap();
+    torus.rotate([0.0, 0.0, 0.0], [1.0, 1.0, 0.0], 30.0).unwrap();
+    for accuracy in [1e-4, 1e-6] {
+        let shifted = torus.mass_properties(accuracy, density, None).unwrap();
+        let again = torus.mass_properties(accuracy, density, Some(shifted.centroid)).unwrap();
+        let scale = shifted.moments_of_inertia.iter().fold(0.0f64, |largest, moment| largest.max(moment.abs()));
+        for axis in 0..3 {
+            assert!((shifted.moments_of_inertia[axis] - again.moments_of_inertia[axis]).abs() < 1e-12 * scale);
+            assert!((shifted.products_of_inertia[axis] - again.products_of_inertia[axis]).abs() < 1e-12 * scale);
+        }
+        assert_eq!(shifted.volume, again.volume);
+    }
+    drop((cylinder, torus));
+    thread::bury();
+}
+
+/// The end faces of a ring revolved part of a turn are trimmed by arcs wider than 90 degrees, whose
+/// middle control point lies outside the face: their UV trim curves were fitted instead of exact, and
+/// the volume at 120 degrees was 2.6e-6 off whatever accuracy was asked.
+#[test]
+fn partial_revolve() {
+    thread::start();
+    let corners = [[2.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.0, 3.0], [2.0, 0.0, 3.0]];
+    for angle in [90.0, 120.0, 180.0, 300.0] {
+        let profile: Vec<Curve> = (0..4).map(|k| create_line_segment(corners[k], corners[(k + 1) % 4]).unwrap()).collect();
+        let ring = rotational_sweep(&profile, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle, true).unwrap();
+        assert!(ring.is_manifold_solid());
+        let exact = PI * 12.0 * 3.0 * angle / 360.0;
+        let volume = ring.mass_properties(1e-9, 1.0, None).unwrap().volume;
+        assert!(relative_error(volume, exact) < 1e-8, "{angle} degrees: {volume} against {exact}");
+    }
+    thread::bury();
+}
+
+/// As above, for the rim of a hole through a plate.
+#[test]
+fn chamfered_hole_rim() {
+    thread::start();
+    let plate = create_box([-20.0, -20.0, 0.0], 40.0, 40.0, 10.0).unwrap();
+    let hole = create_cylinder([0.0, 0.0, -1.0], 4.0, 12.0).unwrap();
+    let mut body = boolean_difference(plate, hole).unwrap();
+    let rim: Vec<EdgeHandle> = body
+        .edges()
+        .iter()
+        .filter(|edge| edge.length(1e-8).unwrap() < 30.0)
+        .map(|edge| edge.handle())
+        .filter(|handle| edges_at_height(&body, 10.0).contains(handle))
+        .collect();
+    assert_eq!(rim.len(), 1);
+    let d = 0.5;
+    body.fillet_edges_per_edge(&rim, &[d], &[CrossSection::Linear], 1, 1.0).unwrap();
+    assert!(body.is_manifold_solid());
+    let exact = 40.0 * 40.0 * 10.0 - PI * 16.0 * 10.0 - 2.0 * PI * (4.0 + d / 3.0) * d * d / 2.0;
+    let volume = body.volume(1e-8).unwrap();
+    assert!(relative_error(volume, exact) < 2e-8, "{volume} against {exact}");
+    drop(body);
+    thread::bury();
+}

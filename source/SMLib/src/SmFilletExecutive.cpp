@@ -834,6 +834,12 @@ SmStatus SmFilletExecutive::SetFilletParameters
       // Note, this works well in practice.  [B332]
       static constexpr double dTolFactor = 4.0;
       dApproxTol = dTolFactor * pEdge->GetTolerance();
+      // A chamfer (linear cross-section) is fitted inside the edge tolerance: at 4 x it, its trims
+      // strayed from its edges by more than their own tolerance, the face did not close on its
+      // neighbours and the volume integral erred in proportion to the rim's height (a cylinder
+      // r 5 h 10, its top rim chamfered 1: 3e-6 of its volume).
+      static constexpr double dLinearTolFactor = 0.25;
+      if ( eXSectType == SM_FSG_LINEAR ) { dApproxTol = dLinearTolFactor * pEdge->GetTolerance(); }
 
       switch ( eRadiusType )
         {
@@ -1018,6 +1024,12 @@ SmStatus SmFilletExecutive::SetFilletParameters
       // Note, this works well in practice.  [B332]
       static constexpr double dTolFactor = 4.0;
       dApproxTol = dTolFactor * pEdge->GetTolerance();
+      // A chamfer (linear cross-section) is fitted inside the edge tolerance: at 4 x it, its trims
+      // strayed from its edges by more than their own tolerance, the face did not close on its
+      // neighbours and the volume integral erred in proportion to the rim's height (a cylinder
+      // r 5 h 10, its top rim chamfered 1: 3e-6 of its volume).
+      static constexpr double dLinearTolFactor = 0.25;
+      if ( ( bSingleXSectType ? rXSectTypes[0] : rXSectTypes[ii] ) == SM_FSG_LINEAR ) { dApproxTol = dLinearTolFactor * pEdge->GetTolerance(); }
 
       switch ( eRadiusType )
         {

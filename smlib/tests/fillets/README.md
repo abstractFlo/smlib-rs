@@ -42,4 +42,10 @@ given the volume the rounds add).
   (`SmFilletSolver::CalcFilletGeom`), and the sleeve rim's rails came out as long as the next rim's;
   the fillet brep was open. 34 faces; the volume the rounds take, 1329.79 mm³, goes with the
   square of the radius (83.72 at 1 mm, 334.54 at 2).
+- **fillet-arc-of-fillet-radius**: the five top edges of a 20 x 10 x 5 block extruded from a profile
+  whose corner at the origin is an arc of radius 1, rounded 1 mm (usd-brep issue #40, its model).
+  The torus along the arc was built from its samples in curve order, against the rails, and the
+  sign of its axis came from the arc's tangent at an arbitrary point (the round's circle centre
+  lies on the arc's axis, so every point of the arc was closest): the rails ran backwards and
+  their trim was refused (`SmFilletSolver::CalcTorusFilletGeom`). 12 faces, 986.5059 mm³.
 

@@ -2,7 +2,7 @@
 //! Inputs SMLib once refused to round (see fillets/README.md). Each must give a closed solid.
 
 use serde_json::Value;
-use smlib::{thread, Brep, CrossSection, EdgeHandle};
+use smlib::{boolean_difference, create_cylinder, thread, Brep, CrossSection, EdgeHandle};
 use std::path::PathBuf;
 
 fn run_case(name: &str) {
@@ -64,4 +64,43 @@ fn fillet_rollover_swallows_a_strip() {
 #[test]
 fn fillet_rollover_strip_and_back() {
     run_case("fillet-rollover-strip-and-back");
+}
+
+#[test]
+fn fillet_arc_of_fillet_radius() {
+    run_case("fillet-arc-of-fillet-radius");
+}
+
+/// The edges of `body` whose two ends both lie at height `z`.
+fn edges_at_height(body: &Brep, z: f64) -> Vec<EdgeHandle> {
+    body.edges()
+        .iter()
+        .filter(|edge| {
+            let (low, high) = edge.bounding_box(false).unwrap();
+            (low[2] - z).abs() < 1e-6 && (high[2] - z).abs() < 1e-6
+        })
+        .map(|edge| edge.handle())
+        .collect()
+}
+
+/// The top rim of a cylinder with a notch cut into its side: the rim's arc does not start at angle 0
+/// of its circle, and its torus fillet got a span less the arc's start angle (SM_ERR).
+#[test]
+fn fillet_arc_not_starting_at_angle_zero() {
+    thread::start();
+    let cylinder = create_cylinder([0.0, 0.0, 0.0], 50.0, 20.0).unwrap();
+    let notch = create_cylinder([0.0, 57.0, -1.0], 15.0, 22.0).unwrap();
+    let mut body = boolean_difference(cylinder, notch).unwrap();
+    let volume_before = body.volume(1e-6).unwrap();
+    let faces_before = body.face_count();
+    let top = edges_at_height(&body, 20.0);
+    let outcome = body.fillet_edges(&top, 5.0, CrossSection::Circular, 1, 1.0);
+    assert!(outcome.is_ok(), "{:?}", outcome.map_err(|error| error.message));
+    assert!(body.is_manifold_solid());
+    assert_eq!(body.face_count(), faces_before + top.len());
+    // a 5 mm round takes (1 - π/4)·25 mm² of section, along less than the whole circle's length
+    let taken = volume_before - body.volume(1e-6).unwrap();
+    assert!(taken > 0.0 && taken < 0.25 * 25.0 * 2.0 * std::f64::consts::PI * 50.0, "the round takes {taken} mm³");
+    drop(body);
+    thread::bury();
 }

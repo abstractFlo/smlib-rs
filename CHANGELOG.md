@@ -8,6 +8,16 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Changed
+
+- `Brep::volume` integrates the volume alone, not every mass property with it: 3 to 1000 times
+  faster (a body with a B-spline face of 519 spans: 10 ms instead of 12 s). Its result keeps to
+  the accuracy asked for but is no longer the volume `mass_properties` gives to the last digit
+  (a torus at accuracy 1e-6: 1.1e-6 apart; usd-brep issue #69).
+- `Brep::mass_properties` without an origin integrates once and moves the moments to the centroid
+  with the parallel axis theorem, instead of integrating a second time about the centroid: twice
+  as fast, the same results to round-off.
+
 ### Fixed
 
 - A mirrored body with a cavity inside (scaled by -1, as a mirror is made) meshes its cavity the
@@ -74,6 +84,38 @@ NVIDIA's its SMLib is based on.
   circles, planes, cylinders, cones, spheres and tori where the factors are all one size (they all
   became B-splines), and leave its surface normals pointing out of the solid as before, for
   factors of different sizes too (they pointed in; usd-brep issue #37).
+- A round along a circular edge whose arc does not start at angle 0 of its circle (the top rim
+  of a cylinder with a notch cut into its side, rounded 5 mm) no longer fails with `SM_ERR`:
+  the torus of the round was given a span less the arc's start angle (usd-brep issue #46).
+- A round along an arc whose radius is the round's own (the rim of a block with a corner rounded
+  1 mm, rounded 1 mm) no longer fails with `SM_ERR`: the torus along the arc ran against the
+  rails (usd-brep issue #40).
+- Chamfers (`CrossSection::Linear`) are fitted inside their edges' tolerance, not at 4 times it:
+  their faces did not quite close on their neighbours, and the volume of a body with a chamfered
+  rim came out wrong in proportion to the rim's height (a cylinder r 5, h 10 with its top rim
+  chamfered 1 mm: 3.1e-6 of its volume, now 1.6e-7; usd-brep issue #71).
+- A boolean that glues coincident vertices of its two bodies and so deletes edges no longer keeps
+  the intersection record of every second deleted edge in a row, which pointed at the deleted
+  edge's freed memory (usd-brep issue #10).
+- Reading unhealed B-rep data (`Healer Version 0`, as a STEP importer writes it) no longer merges
+  two vertices of the same face that lie within the zone tolerance of each other, the ends of a
+  chain of tiny edges along a sliver face: the edge between them was squeezed away and the
+  neighbouring faces were left with gaps in their loops (usd-brep issue #42).
+- Reading unhealed B-rep data no longer moves the seam of a face onto a vertex where two of its
+  loops touch (a hexagonal pocket in a cone face, its corners on the cone's base circle): no seam
+  edge could be inserted there, and the face was left with two closed loops and no seam
+  (usd-brep issue #47).
+- A face on a periodic surface whose hole has a corner exactly on the surface's seam (a cylinder
+  crossed by another of the same radius) gets its seam edge when the body is read or healed; it
+  was left without one, its loops badly nested (usd-brep issue #48).
+- A planar face trimmed by an arc wider than 90 degrees (the end face of a partial revolve) keeps
+  the exact arc as its UV trim curve instead of a fitted one, which put volumes off by up to
+  2.6e-6 (a ring revolved 120 degrees) whatever accuracy was asked; now 5e-12 at 1e-9
+  (usd-brep issue #67).
+- Mass properties, areas and volumes of a face whose trim curve crosses hundreds of knot spans of
+  its surface no longer fail with `SM_ERR` once the integrator's step budget runs out: the curve's
+  interval is halved until each part fits (`mass_properties` at 1e-6 of a body with a B-spline face
+  of 519 spans failed after 5 minutes; it now finishes, if slowly; usd-brep issue #44).
 
 ## [0.1.10] - 2026-12-02
 

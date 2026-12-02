@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmPlane.cpp
@@ -1222,6 +1223,7 @@ SmBoolean bDebugMe = FALSE ;
       SmPoint3d *p3DPnt ;
       SmPoint3d s3DOnSrf;
       SmPoint2d sUVPnt;
+      SmBoolean bOutsideDomain = FALSE ;   // some dropped control point lies outside crUVDomain
 
       // for every control point
       for (ULONG i=0; i<sCtrlPts.GetSize(); i++) 
@@ -1231,10 +1233,16 @@ SmBoolean bDebugMe = FALSE ;
           // project to infinite plane
           SER(ProjectPointToUVDomain(*p3DPnt,sUVPnt));
 
-          // clamp control points - (when clamped - this changes the shape of the drop curve)
-          sUVPnt = crUVDomain.ClampPoint2d(sUVPnt);
+          // A control point may lie outside the UV domain while the curve stays inside it: the middle control point of a
+          // rational arc wider than about 90 degrees lies beyond the arc's own box. Clamping it (the old behaviour) sent
+          // such an arc (a 120 degree sector's rim) to the general SmSurface::DropCurve, whose fitted B-spline is off the
+          // arc by ~1e-6 and capped compute_volume at 2.6e-6 whatever accuracy was asked. The projected control points
+          // define the drop curve exactly; whether the curve itself stays in the domain is checked once, below.
+          SmPoint2d sUVClamped = crUVDomain.ClampPoint2d(sUVPnt);
+          if(smos_Fabs(sUVClamped.x - sUVPnt.x) > dApproxTol / m_vUVScale.x || smos_Fabs(sUVClamped.y - sUVPnt.y) > dApproxTol / m_vUVScale.y)
+            { bOutsideDomain = TRUE ; }
 
-          // save largest control point drop
+          // save largest control point drop: its distance from the plane
           SER(EvaluatePointFast(sUVPnt,s3DOnSrf));
           double dDropToSurfSq = s3DOnSrf.DistanceBetweenSquared(*p3DPnt);
           if (dDropToSurfSq > dMaxDropSq) 
@@ -1242,16 +1250,13 @@ SmBoolean bDebugMe = FALSE ;
               dMaxDropSq = dDropToSurfSq;
             }
 
-          // find out how far clamping moved the control point from the drop point
+          // a control point that is not on the plane's normal line through its drop would mean the curve is not planar enough
           double     dDevFromSrfNrmLine, dDropDist;
           SmVector3d sPlaneNormal;
           SER(EvaluateNormal(sUVPnt,TRUE,TRUE,sPlaneNormal)); // unit normal
-             //      SER(smgu_LineClosestPoint(s3DOnSrf, sPlaneNormal, s3DPnt, dLineT));
-             //      SmVector3d sLinePnt = s3DOnSrf + dLineT * sPlaneNormal;
-             //      SmVector3d sDiff = sLinePnt - s3DPnt;
           SER(smgu_LinePointDistance(s3DOnSrf, sPlaneNormal, *p3DPnt, dDevFromSrfNrmLine, &dDropDist)) ;
 
-          // if clamping moves the control point - give up - pass the call along to the general SmSurface::DropCurve
+          // if the drop does not follow the normal - give up - pass the call along to the general SmSurface::DropCurve
           if(dDevFromSrfNrmLine > dApproxTol) 
             {
               return(SmSurface::DropCurve(crContext,                // in : context for new object construction                                                    
@@ -1271,7 +1276,7 @@ SmBoolean bDebugMe = FALSE ;
                                           bCreatingUVTrimCurve));    
             }
       
-          // save the dropped control point                                            
+          // save the dropped control point (not clamped)
           sCtrlPts[i] = SmPoint3d(sUVPnt.x,sUVPnt.y,0.0);
 
         } // end iter every control point
@@ -1290,6 +1295,29 @@ SmBoolean bDebugMe = FALSE ;
                                               (crBSplineCurve.IsRational() ? &sWeights : NULL),
                                               NULL,
                                               pUVCurve));
+
+          // a control point outside the domain is fine only when the curve itself stays inside it (sampled): else the old way
+          if(bOutsideDomain)
+            {
+              SmExtent1d sNat = pUVCurve->GetNaturalInterval() ;
+              const ULONG lSamples = 8 * sCtrlPts.GetSize() + 16 ;
+              const double dTolU = dApproxTol / m_vUVScale.x, dTolV = dApproxTol / m_vUVScale.y ;
+              SmBoolean bInside = TRUE ;
+              for (ULONG k=0; k<=lSamples && bInside; k++)
+                {
+                  SmPoint3d sP ;
+                  SER(pUVCurve->EvaluatePoint(sNat.GetMin() + (sNat.GetMax()-sNat.GetMin()) * double(k) / double(lSamples), sP)) ;
+                  if(   sP.x < crUVDomain.GetUMin() - dTolU || sP.x > crUVDomain.GetUMax() + dTolU
+                     || sP.y < crUVDomain.GetVMin() - dTolV || sP.y > crUVDomain.GetVMax() + dTolV )
+                    { bInside = FALSE ; }
+                }
+              if(! bInside)
+                {
+                  delete pUVCurve ; pUVCurve = NULL ;
+                  return(SmSurface::DropCurve(crContext, crUVDomain, crBSplineCurve, sIvl, dApproxTol, rdMaxDropToSurf, rdMaxApproxDev,
+                                              rUVCurves, bKeepAllDropCurves, NULL, bCreatingUVTrimCurve)) ;
+                }
+            }
 
           // set output
           rUVCurves.Add(pUVCurve);

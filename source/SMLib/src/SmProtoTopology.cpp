@@ -6339,7 +6339,8 @@ SmStatus SmProtoTopologyManager::GlueCoincidentBrepVertices()
 
               SmTArray< SmEdgeDefinition* > & rEdgeDefs = pThisPE->GetEdgeDefinitions();
 
-              for(mm=0;mm<rEdgeDefs.GetSize();mm++)
+              // Backwards: RemoveEdgeDefinition() shrinks rEdgeDefs, so a forward index skips the entry after each removed one.
+              for(mm=rEdgeDefs.GetSize();mm-- > 0;)
               {
                   SmEdgeDefinition *pThisED = rEdgeDefs[mm];
 
@@ -6371,7 +6372,8 @@ SmStatus SmProtoTopologyManager::GlueCoincidentBrepVertices()
 
                   SmTArray< SmEdgeDefinition* > & rEdgeDefs = pThisPE->GetEdgeDefinitions();
 
-                  for(nn=0;nn<rEdgeDefs.GetSize();nn++)
+                  // Backwards, as above: RemoveEdgeDefinition() may shrink rEdgeDefs.
+                  for(nn=rEdgeDefs.GetSize();nn-- > 0;)
                   {
                       SmEdgeDefinition *pThisED = rEdgeDefs[nn];
 
