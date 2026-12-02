@@ -100,6 +100,24 @@ fn mass_properties_about_the_centroid() {
     thread::bury();
 }
 
+/// The end faces of a ring revolved part of a turn are trimmed by arcs wider than 90 degrees, whose
+/// middle control point lies outside the face: their UV trim curves were fitted instead of exact, and
+/// the volume at 120 degrees was 2.6e-6 off whatever accuracy was asked.
+#[test]
+fn partial_revolve() {
+    thread::start();
+    let corners = [[2.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.0, 3.0], [2.0, 0.0, 3.0]];
+    for angle in [90.0, 120.0, 180.0, 300.0] {
+        let profile: Vec<Curve> = (0..4).map(|k| create_line_segment(corners[k], corners[(k + 1) % 4]).unwrap()).collect();
+        let ring = rotational_sweep(&profile, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle, true).unwrap();
+        assert!(ring.is_manifold_solid());
+        let exact = PI * 12.0 * 3.0 * angle / 360.0;
+        let volume = ring.mass_properties(1e-9, 1.0, None).unwrap().volume;
+        assert!(relative_error(volume, exact) < 1e-8, "{angle} degrees: {volume} against {exact}");
+    }
+    thread::bury();
+}
+
 /// As above, for the rim of a hole through a plate.
 #[test]
 fn chamfered_hole_rim() {

@@ -43,6 +43,9 @@ NVIDIA's its SMLib is based on.
 - A face on a periodic surface whose hole has a corner exactly on the surface's seam (a cylinder
   crossed by another of the same radius) gets its seam edge when the body is read or healed; it
   was left without one, its loops badly nested.
+- A planar face trimmed by an arc wider than 90 degrees (the end face of a partial revolve) keeps
+  the exact arc as its UV trim curve instead of a fitted one, which put volumes off by up to
+  2.6e-6 (a ring revolved 120 degrees) whatever accuracy was asked; now 5e-12 at 1e-9.
 
 ## [0.1.10] - 2026-12-02
 
