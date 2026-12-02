@@ -20,6 +20,9 @@ NVIDIA's its SMLib is based on.
   their faces did not quite close on their neighbours, and the volume of a body with a chamfered
   rim came out wrong in proportion to the rim's height (a cylinder r 5, h 10 with its top rim
   chamfered 1 mm: 3.1e-6 of its volume, now 1.6e-7).
+- A boolean that glues coincident vertices of its two bodies and so deletes edges no longer keeps
+  the intersection record of every second deleted edge in a row, which pointed at the deleted
+  edge's freed memory.
 
 ## [0.1.10] - 2026-12-02
 
