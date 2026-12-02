@@ -15,6 +15,12 @@ NVIDIA's its SMLib is based on.
   faces: both took "not the infinite region" for the body's inside, which the reflection made
   true of the cavity, so its triangles were wound inside out (a mesh volume of 8.79 for a body of
   7.21). They now go by whether the region is a void.
+- A face whose surface is flat but whose parameters are curved (a cone almost as flat as a
+  plane, as importers make annular faces) no longer meshes as fans of long folded triangles
+  across its rim: a triangle edge inside a face was only split where the surface curves, and a
+  straight line in uv on such a face is an arc in space (a 292 mm² ring came out as 8310 mm² of
+  triangles at chord 0.1). Such an edge is now split until it keeps the chord height and angle
+  tolerances.
 
 ## [0.1.10] - 2026-12-02
 

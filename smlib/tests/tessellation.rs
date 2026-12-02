@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Meshes that once came out folded or inside out, each checked against its body: by area,
-//! volume, winding and closure.
+//! Meshes that once came out folded or inside out (see tessellation/README.md), each checked
+//! against its body: by area, volume, winding and closure.
 
 use smlib::*;
+use std::path::PathBuf;
 
 type Point3 = [f64; 3];
 
@@ -82,6 +83,29 @@ fn quality(chord: f64, angle_deg: f64) -> Tessellation {
     Tessellation { chord, curve_angle_deg: angle_deg, surface_angle_deg: angle_deg, allow_partial: true, ..Default::default() }
 }
 
+fn read(name: &str) -> Brep {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/tessellation/{name}.smb"));
+    Brep::read_from_file(file.to_str().unwrap(), false).unwrap()
+}
+
+/// The face of a case meshed within `relative` of its area, no triangle wound against it, at each
+/// of the settings.
+fn assert_face_faithful(name: &str, face: usize, settings: &[(f64, f64)], relative: f64) {
+    thread::start();
+    let body = read(name);
+    let exact = body.faces()[face].area(1e-8).unwrap();
+    for &(chord, angle_deg) in settings {
+        let mesh = body.tessellate(&quality(chord, angle_deg)).unwrap();
+        assert_eq!(mesh.failed_faces, 0, "{name}: faces failed");
+        let measured = measure(&body, &mesh);
+        let area = measured.area[face];
+        assert!((area - exact).abs() <= relative * exact, "{name}, chord {chord}, angle {angle_deg}: face {face} meshed as {area} against {exact}");
+        assert_eq!(measured.inverted[face], 0.0, "{name}, chord {chord}, angle {angle_deg}: face {face} has triangles wound against it");
+    }
+    drop(body);
+    thread::bury();
+}
+
 /// A closed mesh with the body's volume, no triangle wound against its face, each face's area
 /// within `relative` of the face's own.
 fn assert_faithful(name: &str, body: &Brep, settings: &Tessellation, relative: f64) {
@@ -129,4 +153,9 @@ fn mirrored_cavity_wound_outward() {
     }
     drop((body, mirror));
     thread::bury();
+}
+
+#[test]
+fn flat_cone_ring_notch() {
+    assert_face_faithful("flat-cone-ring-notch", 0, &[(0.1, 0.0), (0.05, 0.0), (0.05, 25.0), (0.02, 25.0)], 5e-3);
 }
