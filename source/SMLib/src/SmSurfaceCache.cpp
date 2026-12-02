@@ -3478,6 +3478,98 @@ SmStatus SmSurfaceCache::LookAhead
 static const double sm_dNetHeightShareToSplit = 0.25 ;
 
 /*******************************************************************//**
+PURPOSE: Measure what a patch's u and v iso-parameter curves cannot show:
+            how much it twists.
+
+NOTES:
+  A patch whose cross derivative Suv has a part along its normal (a skin
+  between turned sections, a hyperbolic paraboloid) can have straight or
+  barely curved iso-parameter curves and still bow out of the plane of its
+  corners along its diagonals, and its normal turns about its sides without
+  any tangent of those sides turning.  Tests of the iso-parameter curves see
+  neither (usd-brep issue #20).  Returned:
+    rdTwistHeight  the warp of the corners: |n . (P00 - P10 - P01 + P11)| / 4,
+                   with n normal to both diagonals, about how far the twist
+                   alone takes the mid-point of a diagonal off the surface
+    rdUTwistRad    the largest angle by which the normal turns about a u-side
+                   (rdVTwistRad: about a v-side) from one end to the other
+    rdULength      the longer 3D chord of the two u-sides (rdVLength: v-sides)
+  Surfaces of revolution, cylinders and other surfaces whose iso-parameter
+  curves are lines of curvature give zero heights and angles, however they
+  are parameterized (their corners lie in a plane).  Each corner is evaluated
+  from inside the patch, so a crease at a knot on its boundary is not taken
+  for a twist; a side with an undefined normal at an end gives no angle.
+***********************************************************************/
+static SmStatus sm_MeasurePatchTwist
+  (const SmSurface  & crSurface,      // in : surface
+   const SmExtent2d & crDomain,       // in : patch of it
+   double           & rdTwistHeight,  // out: see above
+   double           & rdUTwistRad,    // out:
+   double           & rdVTwistRad,    // out:
+   double           & rdULength,      // out:
+   double           & rdVLength)      // out:
+{
+  rdTwistHeight = rdUTwistRad = rdVTwistRad = rdULength = rdVLength = 0.0 ;
+
+  // corners (u0,v0), (u1,v0), (u0,v1), (u1,v1)
+  SmVector3d aPoint[4], aNormal[4] ;
+  SmBoolean  abHasNormal[4] ;
+  for (ULONG ii = 0; ii < 4; ii++)
+    {
+      SmBoolean bUpperU = (ii == 1 || ii == 3) ;
+      SmBoolean bUpperV = (ii == 2 || ii == 3) ;
+      SmPoint2d sUV     = crDomain.Evaluate(bUpperU ? 1.0 : 0.0, bUpperV ? 1.0 : 0.0) ;
+
+      // 1d organized: [D, Dv, Du, (Duv)]; TRUE evaluates in the interval above the parameter
+      SmVector3d aDerivs[4] ;
+      SER(crSurface.EvaluateSimple(sUV, 1, 1, !bUpperU, !bUpperV, TRUE, aDerivs)) ;
+      aPoint[ii]  = aDerivs[0] ;
+      aNormal[ii] = aDerivs[2] * aDerivs[1] ;
+      // no normal where a side collapses (an apex or pole) or the derivatives are parallel
+      double dUSpeed   = aDerivs[2].Length() * crDomain.GetUInterval().GetLength() ;
+      double dVSpeed   = aDerivs[1].Length() * crDomain.GetVInterval().GetLength() ;
+      double dLength   = aNormal[ii].Length() ;
+      abHasNormal[ii]  =    dUSpeed > 1.0e-6 * (dUSpeed + dVSpeed)
+                         && dVSpeed > 1.0e-6 * (dUSpeed + dVSpeed)
+                         && dLength > 1.0e-3 * aDerivs[2].Length() * aDerivs[1].Length() ;
+      if (abHasNormal[ii])
+        { aNormal[ii] = aNormal[ii] / dLength ; }
+    }
+
+  // the warp of the corners: their diagonals' mid-points apart across the plane of the diagonals
+  SmVector3d sDiagonal1 = aPoint[3] - aPoint[0], sDiagonal2 = aPoint[2] - aPoint[1] ;
+  SmVector3d sAcross    = sDiagonal1 * sDiagonal2 ;
+  double     dAcross    = sAcross.Length() ;
+  if (   dAcross > 0.0
+      && dAcross > 1.0e-6 * sDiagonal1.Length() * sDiagonal2.Length())
+    {
+      SmVector3d sTwist = aPoint[0] - aPoint[1] - aPoint[2] + aPoint[3] ;
+      rdTwistHeight = smos_Fabs(sAcross.Dot(sTwist)) / (4.0 * dAcross) ;
+    }
+
+  // u-sides 0-1 and 2-3, v-sides 0-2 and 1-3
+  static const ULONG aalSide[4][2] = { {0, 1}, {2, 3}, {0, 2}, {1, 3} } ;
+  for (ULONG ii = 0; ii < 4; ii++)
+    {
+      ULONG      lA      = aalSide[ii][0], lB = aalSide[ii][1] ;
+      SmVector3d sChord  = aPoint[lB] - aPoint[lA] ;
+      double     dChord  = sChord.Length() ;
+      double   & rdLength = (ii < 2) ? rdULength   : rdVLength ;
+      double   & rdTwist  = (ii < 2) ? rdUTwistRad : rdVTwistRad ;
+      rdLength = smos_Max(rdLength, dChord) ;
+      if (!abHasNormal[lA] || !abHasNormal[lB] || dChord <= 0.0)
+        { continue; }
+
+      // the part of the normals' rotation that is about the side, not across it
+      double dSin = smos_Fabs((aNormal[lA] * aNormal[lB]).Dot(sChord)) / dChord ;
+      rdTwist = smos_Max(rdTwist, asin(smos_Min(dSin, 1.0))) ;
+    }
+
+  return SM_SUCCESS ;
+
+} // end sm_MeasurePatchTwist
+
+/*******************************************************************//**
 PURPOSE: Test the current tree node against the tolerances.
 
 NOTES: 
@@ -3814,6 +3906,31 @@ static constexpr SmBoolean bLogMe = FALSE ;
 
         }
     } // end AngleTol
+
+  // Twist: a B-spline node can pass the tests above and still twist (its pseudo box keeps the
+  // chord height, but the angle test looks at the turning of the iso-parameter directions only),
+  // so a twisted face with chord height 0 and a small angle tolerance stayed whole (usd-brep
+  // issue #20). Split the direction about whose sides the normal turns most, or for a twist
+  // height alone the side that is longer in 3D.
+  if(   !bSubdivide
+     && pNode->m_eAuxDataType == SM_AD_AUX_DATA
+     && (dChordHeightSquared >= SM_EFF_ZERO || dAngTolDeg >= SM_EFF_ZERO))
+    {
+      double dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength ;
+      SER(sm_MeasurePatchTwist(*m_cpSurface, pAux->m_sUVDomain,
+                               dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength)) ;
+      SmBoolean bAngleFails  =    dAngTolDeg >= SM_EFF_ZERO
+                               && smos_Max(dUTwistRad, dVTwistRad) > m_dAngTolRad ;
+      SmBoolean bHeightFails =    dChordHeightSquared >= SM_EFF_ZERO
+                               && dTwistHeight > m_dChordHeightTolerance ;
+      if (bAngleFails || bHeightFails)
+        {
+          bSubdivide          = TRUE ;
+          eSubdivideDirection =   bAngleFails
+                                ? ((dVTwistRad > dUTwistRad) ? SM_SP_V : SM_SP_U)
+                                : ((dVLength   > dULength  ) ? SM_SP_V : SM_SP_U) ;
+        }
+    } // end Twist
 
   // arrive here after setting
   //   bSubdivde,                   TRUE = needs more subdivision
@@ -4167,6 +4284,97 @@ SmStatus SmSurfaceCache::SubdivideByBlock(SmTree* pTree, // in : Tree under cons
     // If inappropriate tessellation parameters are used,
     // this total can be large enough to cause memory errors.
     static constexpr ULONG slMaxTotalFacets = 100000;
+
+    // The splits above come from the iso-parameter curves on the sides of the domain (and its
+    // diagonals only when all four sides are straight), and the blocks they make become leaves
+    // without another test.  A twisted surface whose sides curve, such as a skin of more than two
+    // sections, kept its blocks as large as its sides allowed, whatever the chord height and angle
+    // tolerances (usd-brep issue #20).  Halve the intervals of every block that twists more than
+    // the tolerances allow, until none does.
+    if (m_dChordHeightTolerance > 0.0 || m_dAngTolRad > 0.0)
+    {
+        const double dMinUSpan = SM_EFF_ZERO_SQRT * sUVDomain.GetUInterval().GetLength();
+        const double dMinVSpan = SM_EFF_ZERO_SQRT * sUVDomain.GetVInterval().GetLength();
+        SmTArray<SmBoolean> sHalveU, sHalveV;
+        for (;;)
+        {
+            ULONG lSizeU = sUSplits.GetSize();
+            ULONG lSizeV = sVSplits.GetSize();
+            sHalveU.ReSet();
+            sHalveU.SetSize(lSizeU - 1);
+            sHalveV.ReSet();
+            sHalveV.SetSize(lSizeV - 1);
+            ULONG lAddU = 0, lAddV = 0;
+
+            for (ULONG i = 1; i < lSizeU; i++)
+            {
+                for (ULONG j = 1; j < lSizeV; j++)
+                {
+                    if (sHalveU[i - 1] && sHalveV[j - 1])
+                    {
+                        continue;
+                    }
+                    SmExtent2d sBlock(sUSplits[i - 1], sVSplits[j - 1], sUSplits[i], sVSplits[j]);
+                    double dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength;
+                    SER(sm_MeasurePatchTwist(*pSurface, sBlock, dTwistHeight, dUTwistRad, dVTwistRad, dULength,
+                                             dVLength));
+
+                    SmBoolean bHalveU = m_dAngTolRad > 0.0 && dUTwistRad > m_dAngTolRad;
+                    SmBoolean bHalveV = m_dAngTolRad > 0.0 && dVTwistRad > m_dAngTolRad;
+                    if (m_dChordHeightTolerance > 0.0 && dTwistHeight > m_dChordHeightTolerance && !bHalveU &&
+                        !bHalveV)
+                    {
+                        // the twist height falls with the product of the spans: halve the longer side
+                        if (dVLength > dULength)
+                        {
+                            bHalveV = TRUE;
+                        }
+                        else
+                        {
+                            bHalveU = TRUE;
+                        }
+                    }
+                    if (bHalveU && !sHalveU[i - 1] && sUSplits[i] - sUSplits[i - 1] > dMinUSpan)
+                    {
+                        sHalveU[i - 1] = TRUE;
+                        lAddU++;
+                    }
+                    if (bHalveV && !sHalveV[j - 1] && sVSplits[j] - sVSplits[j - 1] > dMinVSpan)
+                    {
+                        sHalveV[j - 1] = TRUE;
+                        lAddV++;
+                    }
+                }
+            }
+
+            if (lAddU + lAddV == 0 || (lSizeU + lAddU) * (lSizeV + lAddV) > slMaxTotalFacets)
+            {
+                break;
+            }
+
+            SmTArray<double> sSplits;
+            for (ULONG i = 0; i < lSizeU; i++)
+            {
+                sSplits.Add(sUSplits[i]);
+                if (i + 1 < lSizeU && sHalveU[i])
+                {
+                    sSplits.Add((sUSplits[i] + sUSplits[i + 1]) / 2.0);
+                }
+            }
+            sUSplits = sSplits;
+            sSplits.ReSet();
+            for (ULONG j = 0; j < lSizeV; j++)
+            {
+                sSplits.Add(sVSplits[j]);
+                if (j + 1 < lSizeV && sHalveV[j])
+                {
+                    sSplits.Add((sVSplits[j] + sVSplits[j + 1]) / 2.0);
+                }
+            }
+            sVSplits = sSplits;
+        }
+    }
+
     ULONG lNumSplitsU = sUSplits.GetSize();
     ULONG lNumSplitsV = sVSplits.GetSize();
     ULONG lTotal = lNumSplitsU * lNumSplitsV;

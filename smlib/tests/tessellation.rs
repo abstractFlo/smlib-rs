@@ -192,3 +192,106 @@ fn half_ring_boundary_slivers() {
         assert_face_faithful("half-ring-boundary-slivers", face, &[(0.1, 0.0), (0.05, 0.0), (0.05, 25.0)], 0.05);
     }
 }
+
+/// usd-brep issue #20's skin: squares 20 wide, 100 long, turned evenly by `twist_deg` in all.
+fn twisted_skin(twist_deg: f64, sections: usize, degree: u32) -> Brep {
+    let mut curves = Vec::new();
+    for section in 0..sections {
+        let along = section as f64 / (sections - 1) as f64;
+        let (cos, sin) = ((twist_deg * along).to_radians().cos(), (twist_deg * along).to_radians().sin());
+        let corners: Vec<Point3> = [(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (-10.0, 10.0)].iter().map(|&(x, y)| [x * cos - y * sin, x * sin + y * cos, 100.0 * along]).collect();
+        curves.extend((0..4).map(|corner| create_line_segment(corners[corner], corners[(corner + 1) % 4]).unwrap()));
+    }
+    skin(&vec![4; sections], &curves, degree, true).unwrap()
+}
+
+/// What a mesh's triangles say about how close it keeps to its body.
+struct Fit {
+    triangles: usize,
+    /// signed volume of the triangles as they are wound
+    volume: f64,
+    /// largest distance of a triangle's centroid or edge mid-point from the body
+    distance: f64,
+    /// largest angle in degrees between a triangle's normal and its face's at its centroid
+    angle_deg: f64,
+}
+
+fn fit(body: &Brep, settings: &Tessellation) -> Fit {
+    let mesh = body.tessellate(settings).unwrap();
+    assert_eq!(mesh.failed_faces, 0, "faces failed");
+    let (points, stream, faces) = (mesh.points(), mesh.stream(), mesh.face_ids());
+    let point = |index: i32| {
+        let at = 3 * index as usize;
+        [points[at] as f64, points[at + 1] as f64, points[at + 2] as f64]
+    };
+    let mid = |a: Point3, b: Point3| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0];
+    let body_faces = body.faces();
+    let mut fit = Fit { triangles: 0, volume: 0.0, distance: 0.0, angle_deg: 0.0 };
+    let (mut position, mut polygon) = (0, 0);
+    while position < stream.len() {
+        let size = stream[position] as usize;
+        let corners = &stream[position + 1..position + 1 + size];
+        let face = &body_faces[faces[polygon] as usize];
+        for fan in 1..size - 1 {
+            let (a, b, c) = (point(corners[0]), point(corners[fan]), point(corners[fan + 1]));
+            fit.triangles += 1;
+            fit.volume += dot(a, cross(b, c)) / 6.0;
+            let centroid = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0];
+            for probe in [centroid, mid(a, b), mid(b, c), mid(c, a)] {
+                let d = body.closest_point(probe).unwrap().1;
+                fit.distance = fit.distance.max(d);
+            }
+            let wound = cross(sub(b, a), sub(c, a));
+            let (_, uv, _) = face.surface().closest_point(centroid).unwrap();
+            let [u, v] = uv.expect("a point on the surface has uv");
+            let outward = face.outward_normal_at_uv(u, v).unwrap();
+            let cosine = dot(wound, outward) / (dot(wound, wound) * dot(outward, outward)).sqrt();
+            fit.angle_deg = fit.angle_deg.max(cosine.clamp(-1.0, 1.0).acos().to_degrees());
+        }
+        position += 1 + size;
+        polygon += 1;
+    }
+    fit
+}
+
+/// usd-brep issue #20: skins of more than two sections, turned between them, were meshed as if
+/// untwisted: at chord 0.05 the 4-section cubic skin came out as 20 triangles, up to 0.2 off its
+/// faces and 3 % short of its volume, and chord 0.001 still left it 0.024 off. Their triangles now
+/// keep to the chord height (as nearly as SMLib keeps it on any surface: a torus's go up to 30 %
+/// past it), and their volume is off by less than half the chord height over their area.
+#[test]
+fn twisted_skins_keep_chord_height() {
+    thread::start();
+    for (sections, degree, twist_deg) in [(3, 3, 30.0), (4, 3, 10.0), (4, 1, 10.0), (5, 3, 40.0), (5, 1, 20.0)] {
+        let body = twisted_skin(twist_deg, sections, degree);
+        let volume = body.volume(1e-8).unwrap();
+        let area = body.area(1e-8).unwrap();
+        for chord in [0.05, 0.02, 0.01] {
+            let name = format!("{sections} sections, degree {degree}, {twist_deg} degrees, chord {chord}");
+            let fit = fit(&body, &Tessellation { chord, curve_angle_deg: 15.0, surface_angle_deg: 15.0, ..Default::default() });
+            assert!(fit.distance <= 1.2 * chord, "{name}: {} triangles up to {} off the body", fit.triangles, fit.distance);
+            assert!((fit.volume - volume).abs() <= 0.5 * chord * area, "{name}: mesh volume {} against {volume}", fit.volume);
+        }
+        drop(body);
+    }
+    thread::bury();
+}
+
+/// usd-brep issue #20: with no chord height, the surface angle tolerance did not see a skin's twist
+/// either: the 4-section skin stayed 12 triangles at 1 degree, 0.42 off its faces, and a 2-section
+/// loft turned by 45 degrees the same. Each triangle now faces its face within about the tolerance.
+#[test]
+fn twisted_skins_keep_surface_angle() {
+    thread::start();
+    for (sections, degree, twist_deg) in [(2, 1, 45.0), (4, 3, 10.0), (4, 1, 10.0), (5, 3, 40.0)] {
+        let body = twisted_skin(twist_deg, sections, degree);
+        for angle_deg in [5.0, 2.0] {
+            let name = format!("{sections} sections, degree {degree}, {twist_deg} degrees, angle {angle_deg}");
+            let fit = fit(&body, &Tessellation { chord: 0.0, curve_angle_deg: angle_deg, surface_angle_deg: angle_deg, ..Default::default() });
+            assert!(fit.angle_deg <= 1.25 * angle_deg, "{name}: {} triangles up to {} degrees off their faces", fit.triangles, fit.angle_deg);
+        }
+        drop(body);
+    }
+    thread::bury();
+}
+
