@@ -159,3 +159,10 @@ fn mirrored_cavity_wound_outward() {
 fn flat_cone_ring_notch() {
     assert_face_faithful("flat-cone-ring-notch", 0, &[(0.1, 0.0), (0.05, 0.0), (0.05, 25.0), (0.02, 25.0)], 5e-3);
 }
+
+#[test]
+fn half_ring_boundary_slivers() {
+    for face in [2, 3] {
+        assert_face_faithful("half-ring-boundary-slivers", face, &[(0.1, 0.0), (0.05, 0.0), (0.05, 25.0)], 0.05);
+    }
+}

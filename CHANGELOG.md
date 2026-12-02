@@ -24,6 +24,10 @@ NVIDIA's its SMLib is based on.
 - Fewer dark slivers along curved edges: a triangle of three neighbouring points of a curved
   edge, nearly straight in uv but bowing the other way in space, was the cheapest triangle the
   mesher could cut off and faced into the body. It is now taken only when no other is left.
+- A thin band of a surface of revolution (a chamfer or ring stretched far along its
+  parameters) no longer prefers triangles along the band, slivers in space whose uv angle looks
+  harmless, which could grow into a fan of chords across the ring; with the previous fix it
+  leaves no reversed triangle on such a ring.
 
 ## [0.1.10] - 2026-12-02
 

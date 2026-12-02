@@ -14,3 +14,7 @@ They are open bodies: a few faces cut out of an imported part.
   clipping checked an interior edge only against the surface cache tree, which a flat surface
   never subdivides, and fanned long triangles across the inner circle (8310 mm² of triangles for
   292 at chord 0.1).
+- **half-ring-boundary-slivers** (usd-brep issues #56 and #53): faces 2 and 3 are half rings of
+  revolution 1.1 mm wide, r = 20. At chord 0.1 the ear clipping cut triangles off three
+  neighbouring points of a rim, nearly straight in uv but facing into the body in space (14
+  reversed on face 3), and ears along the band, slivers in space that their uv angle hid.

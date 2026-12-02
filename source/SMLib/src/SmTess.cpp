@@ -8575,6 +8575,16 @@ NOTES: score ==  (bInsideVertices) ? BAD_SCORE
 
 #define SM_SCORE_ITER_INC        (1 << 8)  // must be bigger than all other score values
 
+// Sliver penalty of the ear clipping.  A corner counts as a sliver in 3D from sm_dSliverCornerAngleDeg on,
+// but only when its UV angle is at least sm_dSliverAngleDeficitDeg smaller, i.e. when the parameterization
+// hides the sliver.  The penalty is the cost of one subdivision (1000, as for SM_SCORE_SUBDIVISIONS) per
+// started sm_dSliverPenaltyStepDeg above the sliver angle, so it outweighs every angle score (at most 360)
+// and stays far below BAD_SCORE.
+static const double sm_dSliverCornerAngleDeg  = 150.0 ;
+static const double sm_dSliverAngleDeficitDeg = 30.0 ;
+static const double sm_dSliverPenaltyStepDeg  = 10.0 ;
+static const ULONG  sm_lSliverPenaltyPerStep  = 1000 ;
+
 /*******************************************************************//**
 PURPOSE:
 
@@ -10009,6 +10019,20 @@ label_TryAgain:
                   // Smaller angle better score.
                   lScore += (ULONG)((1.0 - sScoreParameters[lActParameters].dWt3d) * smos_Ceil(dAngDeg2d) +
                                     sScoreParameters[lActParameters].dWt3d * smos_Ceil(dAngDeg3d));
+
+                  // A corner that looks fine in UV but is a sliver in 3D (3d corner angle above 150 degrees) comes
+                  // from an anisotropic parameterization: on a thin band of a surface of revolution the UV
+                  // rectangle is a few units long and a fraction of a unit wide while in 3D it is hundreds of
+                  // times longer than wide. The UV angle then favours ears whose third edge runs along the band
+                  // (a chord across the ring in 3D) over the well shaped triangle across the band, and since the
+                  // remaining corners along the band are collinear in UV the fan grows over the whole band.
+                  // Penalize such corners like extra subdivisions so that the triangle across the band wins.
+                  // Only corners whose UV angle misrepresents the 3D angle by more than 30 degrees are
+                  // penalized: a sliver that is a sliver in UV as well (a corner of a nearly straight boundary
+                  // polyline) is scored by its angle as before, otherwise a far corner with a fan of long
+                  // triangles would be preferred over the harmless flat ear.
+                  if(dAngDeg3d > sm_dSliverCornerAngleDeg && dAngDeg3d - dAngDeg2d > sm_dSliverAngleDeficitDeg)
+                    { lScore += sm_lSliverPenaltyPerStep * (ULONG)smos_Ceil((dAngDeg3d - sm_dSliverCornerAngleDeg) / sm_dSliverPenaltyStepDeg) ; }
 
                   // An ear whose triangle is oriented against the surface: at a corner that is nearly straight in
                   // UV (three consecutive points of a boundary curve) the UV triangle is a thin positive sliver,
