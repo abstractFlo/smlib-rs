@@ -13,6 +13,9 @@ NVIDIA's its SMLib is based on.
 - A round along a circular edge whose arc does not start at angle 0 of its circle (the top rim
   of a cylinder with a notch cut into its side, rounded 5 mm) no longer fails with `SM_ERR`:
   the torus of the round was given a span less the arc's start angle.
+- A round along an arc whose radius is the round's own (the rim of a block with a corner rounded
+  1 mm, rounded 1 mm) no longer fails with `SM_ERR`: the torus along the arc ran against the
+  rails.
 
 ## [0.1.10] - 2026-12-02
 

@@ -66,6 +66,11 @@ fn fillet_rollover_strip_and_back() {
     run_case("fillet-rollover-strip-and-back");
 }
 
+#[test]
+fn fillet_arc_of_fillet_radius() {
+    run_case("fillet-arc-of-fillet-radius");
+}
+
 /// The edges of `body` whose two ends both lie at height `z`.
 fn edges_at_height(body: &Brep, z: f64) -> Vec<EdgeHandle> {
     body.edges()
