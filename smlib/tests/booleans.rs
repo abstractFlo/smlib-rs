@@ -51,3 +51,33 @@ fn union_of_capsules_meeting_at_a_ball() {
     }
     thread::bury();
 }
+
+fn cube(origin: Point, size: f64) -> Brep {
+    create_box(origin, size, size, size).unwrap()
+}
+
+/// A box of 10 with a cavity of 6 inside it.
+fn hollow_box() -> Brep {
+    boolean_difference(cube([0.0; 3], 10.0), cube([2.0; 3], 6.0)).unwrap()
+}
+
+/// A union that fills a cavity exactly is solid throughout, whichever operand comes first: with
+/// the hollow body first, its material region was deleted with the faces between it and the void.
+#[test]
+fn union_filling_a_cavity() {
+    thread::start();
+    let with_other_box = || boolean_union(hollow_box(), cube([20.0, 0.0, 0.0], 10.0)).unwrap();
+    let cases: [(&str, Brep, Brep, f64, (i64, i64)); 4] = [
+        ("hollow box with its core", hollow_box(), cube([2.0; 3], 6.0), 1000.0, (1, 0)),
+        ("core with the hollow box", cube([2.0; 3], 6.0), hollow_box(), 1000.0, (1, 0)),
+        ("hollow and other box with the core", with_other_box(), cube([2.0; 3], 6.0), 2000.0, (2, 0)),
+        ("core with the hollow and other box", cube([2.0; 3], 6.0), with_other_box(), 2000.0, (2, 0)),
+    ];
+    for (name, first, second, expected, census) in cases {
+        let union = boolean_union(first, second).unwrap();
+        assert_eq!(union.material_census().unwrap(), census, "{name}");
+        let got = volume(&union);
+        assert!((got - expected).abs() < 1e-6 * expected, "{name}: volume {got}, expected {expected}");
+    }
+    thread::bury();
+}

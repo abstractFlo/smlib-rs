@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmTopologyIntersector.h
@@ -233,6 +234,16 @@ public:
                                                                ///<      : the faces to which they are attached are deleted.   <br>
                                                                ///<      : NULL to ignore, default:[NULL].                     <br>
     ) ;
+
+
+    // Internal ordinary manifold union variant; the existing two-argument
+    // symbol and all callers retain their original survivor semantics.
+    SmStatus DeleteFaces
+    (
+      const SmTArray<SmFace*> & crFaces,
+      const SmTArray<SmEdge*> * pOptKeepAsWires,
+      SmBoolean bUnionKeepUnattributedSolid
+    );
 
     SmStatus FixGaps
     (

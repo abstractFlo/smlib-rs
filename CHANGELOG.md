@@ -22,6 +22,9 @@ NVIDIA's its SMLib is based on.
   ball out of the first one's plane no longer loses most of a capsule: the check for coincident
   surfaces sampled the ball at a pole and took its meridian on the other capsule's cylinder for
   coincidence.
+- `boolean_union` of a hollow body and a body that fills its cavity is solid throughout with the
+  hollow body as the first operand too: its material was deleted with the faces between it and the
+  cavity (volume 0 for a hollow box and its core, 1000 for the other order).
 
 ## [0.1.10] - 2026-12-02
 
