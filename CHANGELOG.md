@@ -29,6 +29,10 @@ NVIDIA's its SMLib is based on.
   turned off its axis reaches the sphere's full extent: the search for the surface's furthest
   point stopped at a pole, and the box came out short (a radius of 62 turned by 11 degrees about x:
   60.86 down instead of 62).
+- `Brep::scale` and `Brep::scale_about` with negative factors (a mirror) keep the body's lines,
+  circles, planes, cylinders, cones, spheres and tori where the factors are all one size (they all
+  became B-splines), and leave its surface normals pointing out of the solid as before, for
+  factors of different sizes too (they pointed in).
 
 ## [0.1.10] - 2026-12-02
 

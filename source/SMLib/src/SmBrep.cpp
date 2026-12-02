@@ -23822,6 +23822,21 @@ SmBoolean bDebugMe = FALSE;
 
       SER( pCurve->CreateMirrorCurve( *pContext, crMirrorPlane, pNewCurve ));
 
+      // smlib-rs: CreateMirrorCurve gives a plain B-spline; a line or circle stays one, as the
+      // surfaces below stay analytic (CopyAndAddAnalytics)
+      if ( pCurve->IsAnalytic() )
+        {
+          SmBSplineCurve * pMirrored = SM_CAST_PTR( SmBSplineCurve, pNewCurve );
+          SmCurve        * pAnalytic = NULL;
+          if (   pMirrored
+              && pMirrored->CreateAnalyticCurve( *pContext, pMirrored->GetNaturalInterval(), pAnalytic ) == SM_SUCCESS
+              && pAnalytic )
+            {
+              delete pNewCurve;
+              pNewCurve = pAnalytic;
+            }
+        }
+
       // Do not delete the curve yet: it's needed for SetCurve() calls on CEdge members.
       pEdge->SetCurve(pNewCurve, FALSE, FALSE) ; // FALSE = don't delete preExisting Curve, and don't warn about it
                                                  // side effect: delete current pEdge->UVTrimCurves
@@ -23892,6 +23907,13 @@ SmBoolean bDebugMe2 = FALSE;
         }
 #endif // SM_DEBUG_CODE
 
+      // smlib-rs: the mirrored surface's normal is the mirror image of the old one turned round
+      // (a reflection reverses Su x Sv), so a solid's outward normals came out pointing in. Its
+      // u turned round, the normal is the mirror image of the old one, pointing the same way out
+      // of the solid as before; each face using it is turned over below to match.
+      SmBSplineSurface * pTmpBSS   = SM_CAST_PTR( SmBSplineSurface, pTmpSurface );
+      const SmBoolean    bReversed = pTmpBSS != NULL && pTmpBSS->Reverse( SM_SP_U ) == SM_SUCCESS;
+
       // Copy pTmpSurface for new face, when possible as an analytic surface
       SER( pTmpSurface->CopyAndAddAnalytics( *pContext, pNewSurface ));
       SER( ReplaceSurface( pFace, pNewSurface, FALSE, &sFaces ));
@@ -23903,6 +23925,11 @@ SmBoolean bDebugMe2 = FALSE;
           SER(pF->RemoveUVTrimCurves());
 
           sm_SwapReflectionShells(*pF);
+
+          // smlib-rs: the faceuse now on the side the normal points to is the upward one, and
+          // its loopuses, which run the other way round, the loops' first
+          if ( bReversed )
+            { SER( pF->FlipFaceOrientation() ); }
         }
     } // end iter every Brep->Surface
 
@@ -29122,6 +29149,38 @@ SmStatus SmBrep::Transform
   {
       return SM_SUCCESS;
   }
+
+  // smlib-rs: negative factors are a reflection (an odd number of them) or a half turn (an even
+  // number) besides the scale by their sizes. Turning the body to NURBS for them, as below, lost
+  // its lines, circles, planes and other analytic geometry even where the sizes are all one, and
+  // left its surface normals pointing into a solid. Mirror about the plane normal to the first
+  // negative axis, as the 4x4 Transform does for a reflection, fold the half turn left into the
+  // placement, and scale by the factors' sizes (diagonal matrices commute, so the scale can come
+  // after the mirror): a uniform one keeps the analytic geometry.
+  if(   (cpOptScale != NULL )
+     && ( cpOptScale->x < 0.0 || cpOptScale->y < 0.0 || cpOptScale->z < 0.0 ) )
+    {
+      double adSign[3] = { cpOptScale->x < 0.0 ? -1.0 : 1.0,
+                           cpOptScale->y < 0.0 ? -1.0 : 1.0,
+                           cpOptScale->z < 0.0 ? -1.0 : 1.0 };
+      if ( adSign[0] * adSign[1] * adSign[2] < 0.0 )
+        {
+          const ULONG lAxis = ( adSign[0] < 0.0 ) ? 0 : ( adSign[1] < 0.0 ) ? 1 : 2;
+          adSign[lAxis] = 1.0;
+          // the placement's xy plane is the mirror plane: its z axis is the negative axis
+          SmVector3d sPlaneX( 0, 0, 0 ), sPlaneY( 0, 0, 0 );
+          sPlaneX[( lAxis + 1 ) % 3] = 1.0;
+          sPlaneY[( lAxis + 2 ) % 3] = 1.0;
+          const SmAxis2Placement sMirrorPlane( SmPoint3d( 0, 0, 0 ), sPlaneX, sPlaneY );
+          SER( Mirror( sMirrorPlane ));
+        }
+      // what is left negative is none or two factors: a half turn, a right-handed placement
+      const SmAxis2Placement sTurned( crRotateNMove.GetOriginRef(),
+                                      crRotateNMove.GetXAxis() * adSign[0],
+                                      crRotateNMove.GetYAxis() * adSign[1] );
+      const SmVector3d sSizes( smos_Fabs( cpOptScale->x ), smos_Fabs( cpOptScale->y ), smos_Fabs( cpOptScale->z ) );
+      return Transform( sTurned, &sSizes, bScaleTol );
+    } // end scale with a reflection or half turn
 
   // inform the public, Brep is about to be edited
   Notify(SM_NO_PRE_EDIT, this, NULL, NULL);  // notify Brep of editing operation
