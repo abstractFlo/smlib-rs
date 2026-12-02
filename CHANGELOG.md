@@ -20,6 +20,14 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- `Brep::fillet_edges` and `Brep::fillet_edges_per_edge` can round an edge made by an earlier
+  round, such as the arc a rounded vertical edge leaves on a box's top (usd-brep issue #29). They
+  failed with `SM_ERR` wherever that edge, or a straight edge running on tangent into it, was
+  rounded alone. The round now ends at its cross section there, closed by a flat cap. Straight
+  edges and arcs of one rim rounded to different radii now give a closed solid with a flat step
+  between the two rounds. Before, they gave a broken body as success. Radii that differ by only
+  a few percent fail with `SM_ERR` instead, as the step would be thinner at its ends than the
+  fillets' tolerance (1.0 and 1.02 fail; 1.0 and 1.03 work).
 - A mirrored body with a cavity inside (scaled by -1, as a mirror is made) meshes its cavity the
   right way round, and `Face::outward_normal_at_uv` points out of the material on the cavity's
   faces: both took "not the infinite region" for the body's inside, which the reflection made
