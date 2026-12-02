@@ -41,6 +41,10 @@ NVIDIA's its SMLib is based on.
   of the seam its neighbours are on, so it can no longer add a strip across the whole face and a
   triangle through the body (usd-brep issue #54; not seen on our tessellation path, where such
   pieces keep their curves).
+- The mesher no longer leaves a hole where it gave up on the rest of a face whose corners it had
+  last judged while other points still lay inside their triangles: it judges them all again
+  before giving up (usd-brep issue #57, a face whose loop crosses itself; not seen on our
+  tessellation path).
 
 ## [0.1.10] - 2026-12-02
 
