@@ -13,3 +13,9 @@ attached it to the usd-brep issue named.
   tolerance 0.005. `SmHealData::Cache_CoinVertices` took two vertices of the strip for duplicates and
   merged them; the neighbouring loops were left with gaps larger than their tolerance. 6 faces,
   24 edges, 19 vertices (22 edges and 17 vertices before).
+- **heal-hole-corner-on-a-seam** (usd-brep issue #48): a body of 228 faces with a cylinder face
+  (r 3.4) crossed by a second cylinder of the same radius, whose hole loop of two ellipse halves
+  has a corner exactly on the face's seam. `SmVertexuse::ComputeUVSector` did not see the seam run
+  on into the face past a seam edge already ending at that vertex, and `SmFace::SplitAtSeam`
+  inserted no seam: the face kept no seam edge. A manifold solid of 228 faces, 596 edges,
+  405 vertices (595 edges before).

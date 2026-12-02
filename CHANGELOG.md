@@ -37,6 +37,9 @@ NVIDIA's its SMLib is based on.
   two vertices of the same face that lie within the zone tolerance of each other, the ends of a
   chain of tiny edges along a sliver face: the edge between them was squeezed away and the
   neighbouring faces were left with gaps in their loops.
+- A face on a periodic surface whose hole has a corner exactly on the surface's seam (a cylinder
+  crossed by another of the same radius) gets its seam edge when the body is read or healed; it
+  was left without one, its loops badly nested.
 
 ## [0.1.10] - 2026-12-02
 

@@ -22,3 +22,11 @@ fn heal_sliver_strip_of_a_fillet_corner() {
     let (counts, _) = read_case("heal-sliver-strip-of-a-fillet-corner");
     assert_eq!(counts, (6, 24, 19));
 }
+
+#[test]
+fn heal_hole_corner_on_a_seam() {
+    // the cylinder face whose hole has a corner on the seam got no seam edge: 595 edges
+    let (counts, solid) = read_case("heal-hole-corner-on-a-seam");
+    assert_eq!(counts, (228, 596, 405));
+    assert!(solid);
+}
