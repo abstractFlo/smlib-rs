@@ -33,6 +33,10 @@ NVIDIA's its SMLib is based on.
 - A boolean that glues coincident vertices of its two bodies and so deletes edges no longer keeps
   the intersection record of every second deleted edge in a row, which pointed at the deleted
   edge's freed memory.
+- Reading unhealed B-rep data (`Healer Version 0`, as a STEP importer writes it) no longer merges
+  two vertices of the same face that lie within the zone tolerance of each other, the ends of a
+  chain of tiny edges along a sliver face: the edge between them was squeezed away and the
+  neighbouring faces were left with gaps in their loops.
 
 ## [0.1.10] - 2026-12-02
 

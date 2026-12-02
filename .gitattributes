@@ -1,2 +1,5 @@
 # the crash cases are SMLib text files, read byte for byte
 smlib/tests/crashes/*.txt -text
+
+# the healer cases are unhealed SmBrepData text files as their reporter attached them, read byte for byte
+smlib/tests/heal/*.smb -text
