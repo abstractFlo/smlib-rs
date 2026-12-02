@@ -20,6 +20,13 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- A twisted B-spline face, such as the sides of a `skin` of three or more sections turned
+  between them, keeps the chord height and surface angle tolerances when meshed. Only its edges'
+  curvature was tested, not its twist, so only `max_edge` refined it: the 4-section skin of
+  usd-brep issue #20 came out at chord 0.05 as 20 triangles up to 0.2 off its faces and 3 % short
+  of its volume, and now as 148 triangles within 0.055 and 0.25 % short. At chord 0 a small angle
+  tolerance now refines it too, as it does a two-section loft. Faces that do not twist mesh as
+  before.
 - A mirrored body with a cavity inside (scaled by -1, as a mirror is made) meshes its cavity the
   right way round, and `Face::outward_normal_at_uv` points out of the material on the cavity's
   faces: both took "not the infinite region" for the body's inside, which the reflection made
