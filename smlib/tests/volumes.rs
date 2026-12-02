@@ -38,6 +38,29 @@ fn chamfered_cylinder_rim() {
     thread::bury();
 }
 
+/// `volume` integrates the volume alone, not every mass property: it keeps to its accuracy, against
+/// the closed form and against the volume `mass_properties` integrates with everything else.
+#[test]
+fn volume_alone_within_its_accuracy() {
+    thread::start();
+    let mut torus = create_torus([5.0, -3.0, 2.0], 10.0, 3.0).unwrap();
+    torus.rotate([0.0, 0.0, 0.0], [1.0, 1.0, 0.0], 30.0).unwrap();
+    let mut ellipsoid = create_sphere([0.0, 0.0, 0.0], 4.0).unwrap();
+    ellipsoid.turn_to_nurbs().unwrap();
+    ellipsoid.scale([1.0, 2.0, 0.5]).unwrap();
+    let cases = [(torus, 2.0 * PI * PI * 10.0 * 9.0), (ellipsoid, 4.0 / 3.0 * PI * 4.0 * 8.0 * 2.0)];
+    for (body, exact) in &cases {
+        for accuracy in [1e-4, 1e-6] {
+            let volume = body.volume(accuracy).unwrap();
+            let integrated = body.mass_properties(accuracy, 1.0, None).unwrap().volume;
+            assert!(relative_error(volume, *exact) < 2.0 * accuracy, "{volume} against {exact} at {accuracy}");
+            assert!(relative_error(volume, integrated) < 2.0 * accuracy, "{volume} against {integrated} at {accuracy}");
+        }
+    }
+    drop(cases);
+    thread::bury();
+}
+
 /// As above, for the rim of a hole through a plate.
 #[test]
 fn chamfered_hole_rim() {

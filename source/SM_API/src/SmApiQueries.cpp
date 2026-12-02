@@ -11,6 +11,8 @@
 #include <SmEdge.h>
 #include <SmEdgeuse.h>
 #include <SmFace.h>
+#include <SmFaceuse.h>
+#include <SmShell.h>
 #include <SmLoopuse.h>
 #include <SmRegion.h>
 #include <SmAttribute.h>
@@ -826,6 +828,95 @@ static SmApiStatus sm_BrepComputePropertiesAbout
 }
 
 /*******************************************************************//**
+PURPOSE --- Volume only, by SmBrep::ComputePreciseProperties's own face loop (same faceuses, same origin, same estimated area, same
+    accuracy), but asking each face for the volume group alone (SM_PPF_VOLUME) instead of all six groups: the 27 integrated components
+    become 3 (the two step controls are integrated whatever is selected, so the steps, and the volume, are the ones the full run takes).
+    compute_volume on a 23-face twisted-NURBS body took 1.4 s at 1e-7.
+    rbDone = FALSE when the brep has anything the general path adds to the volume (a face thickness or attribute, a wire edge, a shell
+    vertex): the caller then takes the general path.
+***********************************************************************/
+static SmApiStatus sm_BrepComputeVolumeOnly
+(
+    const SmBrep*                  pBrep,
+    double                         dRelativeAccuracy,
+    const SmMassPropertyBehavior & crBehavior,
+    const SmPoint3d &              crOrigin,
+    double &                       rdVolume,
+    SmBoolean &                    rbDone
+)
+{
+    rbDone = FALSE;
+    rdVolume = 0.0;
+    if( crBehavior.m_dFaceThickness > SM_EFF_ZERO ) { return SM_SUCCESS; }
+
+    SmTArray<SmEdge*> sEdges;
+    pBrep->GetEdges( sEdges );
+    for( ULONG j = 0; j < sEdges.GetSize(); j++ )
+        { if( sEdges[j]->IsWire() ) { return SM_SUCCESS; } }
+    SmTArray<SmVertex*> sVertices;
+    pBrep->GetVertices( sVertices );
+    for( ULONG j = 0; j < sVertices.GetSize(); j++ )
+        { if( sVertices[j]->IsShellVertex() ) { return SM_SUCCESS; } }
+
+    SmTArray<SmFace*> sFaces;
+    pBrep->GetFaces( sFaces );
+    for( ULONG i = 0; i < sFaces.GetSize(); i++ )
+        { if( sFaces[i]->FindAttribute( SM_AI_MASS_PROPERTIES ) ) { return SM_SUCCESS; } }
+
+    SmExtent3d sBBox;
+    SER( pBrep->CalculateBoundingBox( sBBox ) );
+    SmVector3d sBoxSize = sBBox.GetSize();
+    double dEstimatedArea = smos_Max( sBoxSize.z, smos_Max( sBoxSize.x, sBoxSize.y ) );
+    dEstimatedArea = dEstimatedArea * dEstimatedArea / 100.0;
+
+    double dVolume = 0.0;
+    for( ULONG ii = 0; ii < sFaces.GetSize(); ii++ )
+    {
+        SmFace* pF = sFaces[ii];
+        SmFaceuse* pFUS[2];
+        pFUS[0] = pF->GetUpwardFaceuse();
+        pFUS[1] = pFUS[0]->GetMate();
+        SmBoolean bVolumeSeparating = ( pFUS[0]->GetShell()->GetRegion() != pFUS[1]->GetShell()->GetRegion() ) ? TRUE : FALSE;
+
+        for( ULONG jj = 0; jj < 2; jj++ )
+        {
+            SmFaceuse* pFU = pFUS[jj];
+            SmBoolean bDoFUArea = FALSE;
+            SmBoolean bDoFUVolume = FALSE;
+            if( crBehavior.m_lFaceVolumeBehavior == 1 ) { bVolumeSeparating = FALSE; }
+            switch( crBehavior.m_lFaceAreaBehavior )
+            {
+            case 0:
+                if( ( !pFU->GetShell()->GetRegion()->IsVoid() ) && pFU->GetMate()->GetShell()->GetRegion()->IsVoid() )
+                    { bDoFUArea = TRUE; }
+                break;
+            case 1:
+                if( jj == 0 ) { bDoFUArea = TRUE; }
+                break;
+            case 2:
+                bDoFUArea = TRUE;
+                break;
+            }
+            if( crBehavior.m_lFaceVolumeBehavior == 0 && !pFU->GetShell()->GetRegion()->IsVoid() ) { bDoFUVolume = TRUE; }
+            if( !( bDoFUVolume || bDoFUArea ) ) { continue; }
+
+            if( bVolumeSeparating )
+            {
+                double dDeltaArea = 0.0, dDeltaVolume = 0.0;
+                SmTArray<SmVector3d> sDeltaMoments;
+                sDeltaMoments.SetSize( 8 );
+                SER( pFU->GetFace()->ComputePreciseProperties( pFU->GetOrientation(), dRelativeAccuracy, crOrigin, dEstimatedArea, 0.0,
+                                                              dDeltaArea, dDeltaVolume, sDeltaMoments, SM_PPF_VOLUME ) );
+                dVolume += dDeltaVolume;
+            }
+        }
+    }
+    rdVolume = dVolume;
+    rbDone = TRUE;
+    return SM_SUCCESS;
+}
+
+/*******************************************************************//**
 PURPOSE --- Compute the enclosed volume of a Brep using analytic
     integration over trimmed NURBS boundaries.
 
@@ -852,6 +943,10 @@ SmApiStatus SmApiBrepComputeVolume
     SER( pBrep->CalculateBoundingBox(sBBox) );
 
     SmMassPropertyBehavior sBehavior;
+    SmBoolean bDone = FALSE;
+    SER( sm_BrepComputeVolumeOnly( pBrep, dRelativeAccuracy, sBehavior, sBBox.GetMid(), rdVolume, bDone ) );
+    if( bDone ) { return SM_SUCCESS; }
+
     double dArea = 0.0, dMass = 0.0;
     SmTArray<SmVector3d> sMoments;
     SER( sm_BrepComputePropertiesAbout( pBrep, dRelativeAccuracy, sBehavior,

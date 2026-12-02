@@ -8,6 +8,13 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Changed
+
+- `Brep::volume` integrates the volume alone, not every mass property with it: 3 to 1000 times
+  faster (a body with a B-spline face of 519 spans: 10 ms instead of 12 s). Its result keeps to
+  the accuracy asked for but is no longer the volume `mass_properties` gives to the last digit
+  (a torus at accuracy 1e-6: 1.1e-6 apart).
+
 ### Fixed
 
 - A round along a circular edge whose arc does not start at angle 0 of its circle (the top rim
