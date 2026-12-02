@@ -15,6 +15,9 @@ NVIDIA's its SMLib is based on.
   crashed. The body now gets copies, and the curves stay the caller's.
 - `taper_extrude` of a single closed curve (a whole circle) drafted to its apex no longer crashes:
   it read past the end of the one-curve profile. It gives the cone.
+- A capped `rotational_sweep` of less than a whole turn has its surface normals pointing out of
+  the solid whichever way its profile runs: for a clockwise profile they pointed in
+  (`Face::normal_at_uv` against `Face::outward_normal_at_uv`).
 
 ## [0.1.10] - 2026-12-02
 

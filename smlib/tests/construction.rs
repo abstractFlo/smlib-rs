@@ -32,6 +32,42 @@ fn planar_faces_leave_the_curves_to_the_caller() {
     thread::bury();
 }
 
+/// How many of the body's faces have a surface normal pointing into the solid, of how many.
+fn inward_faces(body: &Brep) -> (usize, usize) {
+    let faces = body.faces();
+    let inward = faces
+        .iter()
+        .filter(|face| {
+            let inside = face.interior_point().unwrap();
+            let uv = face.surface().closest_point(inside).unwrap().1.unwrap();
+            let normal = face.normal_at_uv(uv[0], uv[1]).unwrap();
+            let outward = face.outward_normal_at_uv(uv[0], uv[1]).unwrap();
+            normal[0] * outward[0] + normal[1] * outward[1] + normal[2] * outward[2] < 0.0
+        })
+        .count();
+    (inward, faces.len())
+}
+
+/// A capped partial revolve's surface normals point out of the solid whichever way its profile
+/// runs (a clockwise profile's pointed in).
+#[test]
+fn capped_revolve_normals_point_outward() {
+    thread::start();
+    let mut corners = vec![[8.0, 0.0, 8.0], [22.5, 0.0, 8.0], [22.5, 0.0, 40.0], [8.0, 0.0, 40.0]];
+    for clockwise in [false, true] {
+        if clockwise {
+            corners.reverse();
+        }
+        let profile: Vec<Curve> = (0..4).map(|index| create_line_segment(corners[index], corners[(index + 1) % 4]).unwrap()).collect();
+        for angle in [97.4028, 270.0] {
+            let body = rotational_sweep(&profile, [0.0; 3], [0.0, 0.0, 1.0], angle, true).unwrap();
+            assert!(body.is_manifold_solid());
+            assert_eq!(inward_faces(&body), (0, 6), "clockwise {clockwise}, {angle} degrees");
+        }
+    }
+    thread::bury();
+}
+
 /// A whole circle tapered to its apex is a cone (it read past the end of its one-curve profile).
 #[test]
 fn taper_of_a_whole_circle_to_its_apex() {

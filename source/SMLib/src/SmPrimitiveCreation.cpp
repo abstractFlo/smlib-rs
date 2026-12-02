@@ -3089,6 +3089,12 @@ SmBoolean bDebugMe = FALSE ;
       sSweep.SetRepetitions(nRepetitions   );
       SER(sSweep.DoSweep(pBrep, m_pRegion, &aFaces,  // note: increments unlocked mark value
                          NULL,NULL,NULL,NULL,NULL)); // 1 face high
+
+      // DoSweep only unifies the normals with the first face's, which has the profile's
+      // orientation: a clockwise profile left every surface normal pointing into the solid.
+      // Orient them outward by topology, as CreateLinearSweep does for its capped sweep.
+      SmBoolean bMaybeNotClosedSolid = FALSE;
+      SER( pBrep->OrientTrimmedSurfaces( TRUE, bMaybeNotClosedSolid, FALSE ));
     }
   else 
     {
