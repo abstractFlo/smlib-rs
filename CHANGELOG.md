@@ -8,6 +8,15 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- A chamfer with two distances (`chamfer_two_distances`) along a closed rim of lines and arcs
+  with a concave arc in it, such as the top of an L-shaped block with rounded vertical edges,
+  works again; since 0.1.11 it failed with `SM_ERR`. At a vertex between two tangent edges the
+  fillets' radii were compared by their order, not by the face each one belongs to, and at the
+  concave arc that order is the other way round: equal chamfers looked like a step between two
+  radii and got a cap that could not be built.
+
 ## [0.1.13] - 2026-12-03
 
 Based on NVIDIA usd-brep 1.0.2.
