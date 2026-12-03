@@ -8,6 +8,18 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- Meshes of twisted B-spline faces are closed again: the twist test of 0.1.11 also split single
+  patches where a face's other tests passed, which its neighbours did not split alike, and left
+  open edges between them (a twisted ribbed vase: 12384). Faces with a chord height are refined
+  for their twist across the whole face only, as they already were; the single-patch split is
+  kept for a surface angle tolerance without chord height, which it alone covers (usd-brep issue
+  #20's two-section loft).
+- Meshing no longer fails with `SM_ERR` where the twist test cannot evaluate the surface at a
+  patch's corner (threads, a fillet with two distances along a box's top edges): such a patch is
+  no longer refined for its twist instead of failing the whole mesh.
+
 ## [0.1.12] - 2026-12-03
 
 Based on NVIDIA usd-brep 1.0.2.

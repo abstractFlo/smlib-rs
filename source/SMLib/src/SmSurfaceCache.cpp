@@ -3924,26 +3924,24 @@ static constexpr SmBoolean bLogMe = FALSE ;
   // Twist: a B-spline node can pass the tests above and still twist (its pseudo box keeps the
   // chord height, but the angle test looks at the turning of the iso-parameter directions only),
   // so a twisted face with chord height 0 and a small angle tolerance stayed whole (usd-brep
-  // issue #20). Split the direction about whose sides the normal turns most, or for a twist
-  // height alone the side that is longer in 3D.
+  // issue #20). Split the direction about whose sides the normal turns most. Only without a chord
+  // height: with one, SubdivideByBlock refines a twist across the whole face, and a split here,
+  // which the node's neighbours do not make, left the mesh with open edges between them (a twisted
+  // ribbed vase: 12384).
   if(   !bSubdivide
      && pNode->m_eAuxDataType == SM_AD_AUX_DATA
-     && (dChordHeightSquared >= SM_EFF_ZERO || dAngTolDeg >= SM_EFF_ZERO))
+     && dChordHeightSquared < SM_EFF_ZERO
+     && dAngTolDeg >= SM_EFF_ZERO)
     {
+      // a patch the surface cannot be evaluated on is not split for its twist
       double dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength ;
-      SER(sm_MeasurePatchTwist(*m_cpSurface, pAux->m_sUVDomain,
-                               dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength,
-                               m_dChordHeightTolerance)) ;
-      SmBoolean bAngleFails  =    dAngTolDeg >= SM_EFF_ZERO
-                               && smos_Max(dUTwistRad, dVTwistRad) > m_dAngTolRad ;
-      SmBoolean bHeightFails =    dChordHeightSquared >= SM_EFF_ZERO
-                               && dTwistHeight > m_dChordHeightTolerance ;
-      if (bAngleFails || bHeightFails)
+      if (   sm_MeasurePatchTwist(*m_cpSurface, pAux->m_sUVDomain,
+                                  dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength,
+                                  m_dChordHeightTolerance) == SM_SUCCESS
+          && smos_Max(dUTwistRad, dVTwistRad) > m_dAngTolRad)
         {
           bSubdivide          = TRUE ;
-          eSubdivideDirection =   bAngleFails
-                                ? ((dVTwistRad > dUTwistRad) ? SM_SP_V : SM_SP_U)
-                                : ((dVLength   > dULength  ) ? SM_SP_V : SM_SP_U) ;
+          eSubdivideDirection = (dVTwistRad > dUTwistRad) ? SM_SP_V : SM_SP_U ;
         }
     } // end Twist
 
@@ -4331,8 +4329,14 @@ SmStatus SmSurfaceCache::SubdivideByBlock(SmTree* pTree, // in : Tree under cons
                     }
                     SmExtent2d sBlock(sUSplits[i - 1], sVSplits[j - 1], sUSplits[i], sVSplits[j]);
                     double dTwistHeight, dUTwistRad, dVTwistRad, dULength, dVLength;
-                    SER(sm_MeasurePatchTwist(*pSurface, sBlock, dTwistHeight, dUTwistRad, dVTwistRad, dULength,
-                                             dVLength, m_dChordHeightTolerance));
+                    // a block the surface cannot be evaluated on is not halved for its twist: the twist
+                    // only refines, it must not fail the face (a thread and a two-distance fillet failed
+                    // with SM_ERR)
+                    if (sm_MeasurePatchTwist(*pSurface, sBlock, dTwistHeight, dUTwistRad, dVTwistRad, dULength,
+                                             dVLength, m_dChordHeightTolerance) != SM_SUCCESS)
+                    {
+                        continue;
+                    }
 
                     SmBoolean bHalveU = m_dAngTolRad > 0.0 && dUTwistRad > m_dAngTolRad;
                     SmBoolean bHalveV = m_dAngTolRad > 0.0 && dVTwistRad > m_dAngTolRad;
