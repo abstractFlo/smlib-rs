@@ -8,6 +8,10 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-03
+
+Based on NVIDIA usd-brep 1.0.2.
+
 ### Fixed
 
 - A chamfer with two distances (`chamfer_two_distances`) along a closed rim of lines and arcs
@@ -391,7 +395,8 @@ OpenUSD layer, Python bindings and build tooling, with the changes below.
   reads them instead of crashing the volume.
 - Builds with gcc 15 under `-Werror`.
 
-[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.10...v0.1.11
