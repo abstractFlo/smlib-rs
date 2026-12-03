@@ -281,3 +281,41 @@ fn fillet_edges_of_an_earlier_concave_round() {
     drop(shape);
     thread::bury();
 }
+
+/// What a chamfer setting the top back `across` and the side down `down` takes along a rim of
+/// `length` that turns once round (Pappus: its triangle's centroid lies a third of `across` in)
+fn chamfer_round_rim(across: f64, down: f64, length: f64) -> f64 {
+    across * down / 2.0 * (length - 2.0 * std::f64::consts::PI * across / 3.0)
+}
+
+#[test]
+fn chamfer_two_distances_round_a_rim_with_a_concave_round() {
+    thread::start();
+    // an L-shaped block, every vertical edge rounded at 3 mm, the inner one too: its top rim is a
+    // closed chain of lines and arcs, tangent at every vertex. At the concave arc the edge's blend
+    // edgeuse lies on the side, not on the top, so its solver holds the two distances the other way
+    // round from its neighbours'; compared by index they looked like a step between radii, and the
+    // fillets were capped against each other (SM_ERR).
+    let block = create_box([0.0, 0.0, 0.0], 30.0, 20.0, 10.0).unwrap();
+    let cut = create_box([15.0, 10.0, -1.0], 16.0, 11.0, 12.0).unwrap();
+    let mut shape = boolean_difference(block, cut).unwrap();
+    let verticals = edges_where(&shape, |low, high| near(low[2], 0.0) && near(high[2], 10.0) && near(low[0], high[0]) && near(low[1], high[1]));
+    assert_eq!(verticals.len(), 6);
+    shape.fillet_edges(&verticals, 3.0, CrossSection::Circular, 1, 1.0).unwrap();
+    let volume_before = shape.volume(1e-6).unwrap();
+    let faces_before = shape.face_count();
+    // the L's outline is 100 long, each round of 3 takes 6 of it and puts back a quarter circle
+    let rim_length = 100.0 - 6.0 * (6.0 - 1.5 * std::f64::consts::PI);
+    for (first, second) in [(2.0, 1.5), (1.5, 2.0)] {
+        let mut body = shape.copy().unwrap();
+        let rim = edges_where(&body, |low, high| near(low[2], 10.0) && near(high[2], 10.0));
+        assert_eq!(rim.len(), 12);
+        // the only face whose centroid lies at the top
+        let top = body.faces().into_iter().find(|face| face.centroid(1e-8).map(|centroid| (centroid[2] - 10.0).abs() < 1e-6).unwrap_or(false)).unwrap().handle();
+        let outcome = body.chamfer_two_distances(&rim, &vec![top; rim.len()], &vec![first; rim.len()], &vec![second; rim.len()]);
+        assert!(outcome.is_ok(), "top {first} side {second}: {:?}", outcome.map_err(|error| error.message));
+        assert_rounded(&format!("rim top {first} side {second}"), &body, faces_before + 12, volume_before, chamfer_round_rim(first, second, rim_length));
+    }
+    drop(shape);
+    thread::bury();
+}

@@ -7061,17 +7061,24 @@ iDebugLevel = DebugLevel();
         }
       SmConstantRadiusFS * pConstFS1 = SM_CAST_PTR( SmConstantRadiusFS, pFilSolver1 );
       SmConstantRadiusFS * pConstFS2 = SM_CAST_PTR( SmConstantRadiusFS, pFilSolver2 );
-      // radii equal within the fillets' tolerance blend as one fillet, as before
-      double dStepTol = smos_Max( (double)m_dThisApproxTol3d,
-                                  smos_Max( pFilSolver1->GetThisApproxTol3d(), pFilSolver2->GetThisApproxTol3d() ));
-      if (   pSideEU != NULL
+      SmFace * pCommonFace = pSideEU != NULL ? sm_GetFaceByTwoEdgeuses( pBaseEdgeuse1, pBaseEdgeuse2, pSideEU ) : NULL;
+      if (   pSideEU != NULL && pCommonFace != NULL
           && pConstFS1 != NULL && pConstFS2 != NULL
-          && pSideEU->GetEdge()->IsTangentEdge( dTangencyTolDeg )
-          && (   smos_Fabs( pConstFS1->GetFilletRadius(0) - pConstFS2->GetFilletRadius(0) ) > dStepTol
-              || smos_Fabs( pConstFS1->GetFilletRadius(1) - pConstFS2->GetFilletRadius(1) ) > dStepTol ) )
+          && pSideEU->GetEdge()->IsTangentEdge( dTangencyTolDeg ) )
         {
-          SmFace * pCommonFace = sm_GetFaceByTwoEdgeuses( pBaseEdgeuse1, pBaseEdgeuse2, pSideEU );
-          if ( pCommonFace != NULL )
+          // A solver's radius i belongs to the face of its edgeuse i, and which face that is
+          // depends on its edge's blend edgeuse: of two fillets with two radii (a chamfer with
+          // two distances) along a rim, one may hold them the other way round. The radii are
+          // compared face by face: on the common face, and on the side faces beyond it.
+          ULONG lCommon1 = pConstFS1->GetEdgeuse( 0 )->GetFace() == pCommonFace ? 0 : 1;
+          ULONG lCommon2 = pConstFS2->GetEdgeuse( 0 )->GetFace() == pCommonFace ? 0 : 1;
+          // radii equal within the fillets' tolerance blend as one fillet, as before
+          double dStepTol = smos_Max( (double)m_dThisApproxTol3d,
+                                      smos_Max( pFilSolver1->GetThisApproxTol3d(), pFilSolver2->GetThisApproxTol3d() ));
+          if (   pConstFS1->GetEdgeuse( lCommon1 )->GetFace() == pCommonFace
+              && pConstFS2->GetEdgeuse( lCommon2 )->GetFace() == pCommonFace
+              && (   smos_Fabs( pConstFS1->GetFilletRadius( lCommon1 ) - pConstFS2->GetFilletRadius( lCommon2 ) ) > dStepTol
+                  || smos_Fabs( pConstFS1->GetFilletRadius( 1-lCommon1 ) - pConstFS2->GetFilletRadius( 1-lCommon2 ) ) > dStepTol ) )
             {
               return MakeRadiusStepTopology( pSideEU, pCommonFace, pFilSolver1, pFilSolver2,
                                              pFilletGeom1, pFilletGeom2 );
