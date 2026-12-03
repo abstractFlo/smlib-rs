@@ -276,6 +276,8 @@ struct Fit {
     distance: f64,
     /// largest angle in degrees between a triangle's normal and its face's at its centroid
     angle_deg: f64,
+    /// triangle edges not used exactly once in each direction (cracks between triangles)
+    open_edges: usize,
 }
 
 fn fit(body: &Brep, settings: &Tessellation) -> Fit {
@@ -288,7 +290,8 @@ fn fit(body: &Brep, settings: &Tessellation) -> Fit {
     };
     let mid = |a: Point3, b: Point3| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0];
     let body_faces = body.faces();
-    let mut fit = Fit { triangles: 0, volume: 0.0, distance: 0.0, angle_deg: 0.0 };
+    let mut fit = Fit { triangles: 0, volume: 0.0, distance: 0.0, angle_deg: 0.0, open_edges: 0 };
+    let mut directed: std::collections::HashMap<(i32, i32), usize> = std::collections::HashMap::new();
     let (mut position, mut polygon) = (0, 0);
     while position < stream.len() {
         let size = stream[position] as usize;
@@ -296,6 +299,9 @@ fn fit(body: &Brep, settings: &Tessellation) -> Fit {
         let face = &body_faces[faces[polygon] as usize];
         for fan in 1..size - 1 {
             let (a, b, c) = (point(corners[0]), point(corners[fan]), point(corners[fan + 1]));
+            for edge in [(corners[0], corners[fan]), (corners[fan], corners[fan + 1]), (corners[fan + 1], corners[0])] {
+                *directed.entry(edge).or_default() += 1;
+            }
             fit.triangles += 1;
             fit.volume += dot(a, cross(b, c)) / 6.0;
             let centroid = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0];
@@ -313,6 +319,7 @@ fn fit(body: &Brep, settings: &Tessellation) -> Fit {
         position += 1 + size;
         polygon += 1;
     }
+    fit.open_edges = directed.iter().filter(|(&(start, end), &uses)| uses != 1 || directed.get(&(end, start)) != Some(&1)).count();
     fit
 }
 
@@ -332,6 +339,7 @@ fn twisted_skins_keep_chord_height() {
             let name = format!("{sections} sections, degree {degree}, {twist_deg} degrees, chord {chord}");
             let fit = fit(&body, &Tessellation { chord, curve_angle_deg: 15.0, surface_angle_deg: 15.0, ..Default::default() });
             assert!(fit.distance <= 1.2 * chord, "{name}: {} triangles up to {} off the body", fit.triangles, fit.distance);
+            assert_eq!(fit.open_edges, 0, "{name}: open edges");
             assert!((fit.volume - volume).abs() <= 0.5 * chord * area, "{name}: mesh volume {} against {volume}", fit.volume);
         }
         drop(body);
@@ -351,6 +359,7 @@ fn twisted_skins_keep_surface_angle() {
             let name = format!("{sections} sections, degree {degree}, {twist_deg} degrees, angle {angle_deg}");
             let fit = fit(&body, &Tessellation { chord: 0.0, curve_angle_deg: angle_deg, surface_angle_deg: angle_deg, ..Default::default() });
             assert!(fit.angle_deg <= 1.25 * angle_deg, "{name}: {} triangles up to {} degrees off their faces", fit.triangles, fit.angle_deg);
+            assert_eq!(fit.open_edges, 0, "{name}: open edges");
         }
         drop(body);
     }
