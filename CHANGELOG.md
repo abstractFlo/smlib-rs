@@ -8,6 +8,10 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-04
+
+Based on NVIDIA usd-brep 1.0.2.
+
 ### Changed
 
 - Rounding many edges that end inside one face is about ten times faster: 96 groove edges on a
@@ -402,7 +406,8 @@ OpenUSD layer, Python bindings and build tooling, with the changes below.
   reads them instead of crashing the volume.
 - Builds with gcc 15 under `-Werror`.
 
-[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.15...HEAD
+[0.1.15]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.11...v0.1.12
