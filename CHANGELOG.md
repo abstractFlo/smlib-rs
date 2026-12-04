@@ -8,6 +8,14 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Edge::closest_point` (`SmApiEdgeClosestPoint`) answers for a point from which every point of
+  the edge is equally far, such as a point on the axis of an arc that a b-spline carries (the
+  rims of a body skinned round an axis); it failed with `SM_ERR` there. SMLib's solver finds no
+  minimum where the distance does not change; the edge's nearest evenly spaced sample is now
+  given when all of them lie within the edge's tolerance of the same distance.
+
 ## [0.1.15] - 2026-12-04
 
 Based on NVIDIA usd-brep 1.0.2.

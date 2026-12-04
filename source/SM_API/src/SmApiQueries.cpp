@@ -1417,11 +1417,70 @@ SmApiStatus SmApiEdgeComputeLength
 } // End SmApiEdgeComputeLength
 
 /*******************************************************************//**
+PURPOSE --- The closest point of an edge whose points are all equally far
+    from a given point (within the edge's tolerance), such as an arc
+    carried by a b-spline seen from a point on its axis.
+
+USAGE NOTES --- Samples the edge's interval evenly. rbEveryPoint is TRUE
+    when the distances of all samples lie within the edge's tolerance of
+    each other; the nearest sample is then given. SmCurve::GlobalPointSolve
+    finds no minimum there: its Newton steps on (C(t) - P) . C'(t) have
+    no slope to follow where that function is zero all along.
+***********************************************************************/
+static SmApiStatus EdgeClosestPointWhereEveryPointIs
+(
+    SmEdge*           pEdge,
+    const SmPoint3d & crPoint,
+    double &          rdParameter,
+    double &          rdDistance,
+    SmBoolean &       rbEveryPoint
+)
+{
+    rbEveryPoint = FALSE;
+
+    SmCurve* pCurve = pEdge->GetCurve();
+    if( pCurve == NULL )
+        { return SM_ERR; }
+
+    const ULONG lSteps = 32;
+    const SmExtent1d sInterval = pEdge->GetInterval();
+    double dNearest = SM_BIG_DOUBLE;
+    double dFarthest = 0.0;
+
+    for( ULONG lStep = 0; lStep <= lSteps; lStep++ )
+    {
+        const double dParameter = sInterval.GetMin()
+            + ( sInterval.GetMax() - sInterval.GetMin() ) * (double)lStep / (double)lSteps;
+        SmPoint3d sPoint;
+        SER( pCurve->EvaluatePoint( dParameter, sPoint ) );
+        const double dDistance = sPoint.DistanceBetween( crPoint );
+        if( dDistance < dNearest )
+        {
+            dNearest = dDistance;
+            rdParameter = dParameter;
+        }
+        if( dDistance > dFarthest )
+            { dFarthest = dDistance; }
+    }
+
+    if( dFarthest - dNearest > SmTol::GetZoneTol3d( pEdge ) )
+        { return SM_SUCCESS; }
+
+    rdDistance = dNearest;
+    rbEveryPoint = TRUE;
+    return SM_SUCCESS;
+
+} // End EdgeClosestPointWhereEveryPointIs
+
+/*******************************************************************//**
 PURPOSE --- Find the closest point on an edge's trimmed curve interval
     to a given point.
 
 USAGE NOTES --- Wraps SmEdge::ClosestPoint, already scoped to
-    GetInterval() rather than the curve's full natural range.
+    GetInterval() rather than the curve's full natural range. Where it
+    finds no point because every point of the edge is equally far, such
+    as from a point on the axis of an arc, the nearest of the edge's
+    evenly spaced samples is given (EdgeClosestPointWhereEveryPointIs).
 ***********************************************************************/
 SmApiStatus SmApiEdgeClosestPoint
 (
@@ -1437,6 +1496,9 @@ SmApiStatus SmApiEdgeClosestPoint
 
     SmBoolean bSuccess = FALSE;
     SER( pEdge->ClosestPoint( crPoint, bSuccess, rdParameter, rdDistance ) );
+
+    if( !bSuccess )
+        { SER( EdgeClosestPointWhereEveryPointIs( pEdge, crPoint, rdParameter, rdDistance, bSuccess ) ); }
 
     if( !bSuccess )
         { return SM_ERR; }
