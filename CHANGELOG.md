@@ -8,6 +8,13 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Changed
+
+- Rounding many edges that end inside one face is about ten times faster: 96 groove edges on a
+  cylinder take 0.9 s instead of 10 s, with the same body. Each place where a round ends splits
+  the face, and every split used to re-sort every round's points on that face against all of its
+  trim curves; points outside the new piece's box now stay where they are without that check.
+
 ## [0.1.14] - 2026-12-03
 
 Based on NVIDIA usd-brep 1.0.2.

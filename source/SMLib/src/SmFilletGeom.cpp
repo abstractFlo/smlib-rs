@@ -480,6 +480,15 @@ NOTES: This is like SmFace::Point3DClassify() but optimized for our situation:
 ***********************************************************************/
 static int sm_ClassifyFacePoint( const SmPoint3d & rPos, SmFace *pOrigFace, SmFace *pNewFace )
 {
+  // A point outside a box round the new Face is not in it: it stays in the original Face (1),
+  // and the callers act on 2 only. This skips the drop onto the original Face, whose UV domain
+  // comes from all its trim curves; with many fillet corners on one Face (96 rounded edges that
+  // end inside it), each split classified every corner against every trim curve.
+  SmExtent3d sNewFaceBox;
+  if ( pNewFace->CalculateBoundingBox( sNewFaceBox ) == SM_SUCCESS
+       && ! sNewFaceBox.ContainsPoint3d( rPos, 10.0 * SmTol::GetZoneTol3d( pOrigFace ) ) )
+    { return 1; }
+
   SmBoolean bSuccess1 = FALSE, bSuccess2 = FALSE;
   SmPoint2d sUV1(0,0), sUV2(0,0);
   double dGap1 = 0.0, dGap2 = 0.0;
