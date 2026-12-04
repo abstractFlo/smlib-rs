@@ -319,3 +319,24 @@ fn chamfer_two_distances_round_a_rim_with_a_concave_round() {
     drop(shape);
     thread::bury();
 }
+
+/// A cylinder with 48 grooves cut into its side that stop short of both ends, its 96 groove edges
+/// rounded: each round ends inside the side face, and each end's corner splits that face. A split
+/// classified every corner on the face against all of its trim curves, so 96 edges took 10 s.
+#[test]
+fn fillet_many_edges_ending_inside_one_face() {
+    thread::start();
+    let mut body = create_cylinder([0.0, 0.0, 0.0], 20.0, 22.0).unwrap();
+    for index in 0..48 {
+        let mut groove = create_cylinder([20.0, 0.0, 2.0], 1.1, 18.0).unwrap();
+        groove.rotate([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], f64::from(index) * 7.5).unwrap();
+        body = boolean_difference(body, groove).unwrap();
+    }
+    let volume_before = body.volume(1e-6).unwrap();
+    let edges = edges_where(&body, |low, high| near(low[0], high[0]) && near(low[1], high[1]) && near(low[2], 2.0) && near(high[2], 20.0));
+    assert_eq!(edges.len(), 96);
+    let outcome = body.fillet_edges(&edges, 0.2, CrossSection::Circular, 1, 1.0);
+    assert!(outcome.is_ok(), "{:?}", outcome.map_err(|error| error.message));
+    assert_rounded("96 groove edges", &body, 243, volume_before, 12.4245);
+    thread::bury();
+}
