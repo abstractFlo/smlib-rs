@@ -8,6 +8,10 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+## [0.1.17] - 2026-12-06
+
+Based on NVIDIA usd-brep 1.0.2.
+
 ### Added
 
 - `Brep::replace_faces` (`SmBrep::LocalOperation`): faces moved in place, out of the body by a
@@ -426,7 +430,8 @@ OpenUSD layer, Python bindings and build tooling, with the changes below.
   reads them instead of crashing the volume.
 - Builds with gcc 15 under `-Werror`.
 
-[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.16...HEAD
+[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.17...HEAD
+[0.1.17]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.13...v0.1.14
