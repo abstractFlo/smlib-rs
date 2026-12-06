@@ -8,6 +8,15 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Added
+
+- `Brep::remove_fillet_faces` (`SmApiRemoveFilletFaces`): rounds taken off, the faces around them
+  extended over them; a round that cannot go alone goes with its group, and the indices of every
+  face that went come back. A face that is no round fails.
+- `Brep::delete_faces` (`SmApiDeleteFaces`, new in SM_API): any faces taken off, the faces around
+  them extended over them and trimmed where they meet: a chamfer, a round, a step or a boss's
+  sides. Faces that touch go as one; the body changes only when the result is sound.
+
 ## [0.1.17] - 2026-12-06
 
 Based on NVIDIA usd-brep 1.0.2.

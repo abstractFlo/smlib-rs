@@ -42,4 +42,9 @@ SMAPI_EXPORT SmApiStatus SmApiRemoveFilletFaces(
     SmTArray<ULONG>&         rRemoved      ///< [out]: Indices of the faces removed                                   <br>
 );
 
+SMAPI_EXPORT SmApiStatus SmApiDeleteFaces(
+    SmBrep*                  pBrep,        ///< [in/out]: Pointer to brep                                             <br>
+    const SmTArray<SmFace*>& rFaces        ///< [in]: Faces of pBrep to remove, the faces around them extended over them <br>
+);
+
 #endif

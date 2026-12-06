@@ -564,3 +564,43 @@ SmApiStatus SmApiRemoveFilletFaces
     rRemoved = *pRemoved;
     return SM_SUCCESS;
 }
+
+/*******************************************************************//**
+PURPOSE --- Remove any faces of the Brep: the faces around them are extended
+    over them and trimmed where they meet (a chamfer, a round, the side of a
+    boss or a step taken off, the body healed over it).
+
+USAGE NOTES --- Faces that touch along edges go together, as one feature;
+    else each goes on its own. Works on a copy: pBrep changes only when the
+    result is sound; else returns SM_ERR and pBrep is as it was. A face that is
+    not one of pBrep's is SM_ERR_INVALID_INPUT.
+***********************************************************************/
+SmApiStatus SmApiDeleteFaces
+(
+    SmBrep*                  pBrep,        ///< [in/out]: Pointer to brep                                             <br>
+    const SmTArray<SmFace*>& rFaces        ///< [in]: Faces of pBrep to remove                                        <br>
+)
+{
+    if( pBrep == NULL || rFaces.GetSize() == 0 )
+        return SM_ERR_INVALID_INPUT;
+
+    SmTArray<SmFace*> sFaces;
+    pBrep->GetFaces( sFaces );
+    SmTArray<ULONG> sIndices;
+    for( ULONG ii = 0; ii < rFaces.GetSize(); ii++ )
+    {
+        ULONG lIndex = 0;
+        if( !sFaces.FindElement( rFaces[ii], lIndex ) )
+            return SM_ERR_INVALID_INPUT;
+        sIndices.AddUnique( lIndex );
+    }
+    // as features first: the neighbours' surfaces extended, whatever the faces are; else one by
+    // one, deleted as fillets are, which also takes a face SmFeatureExecutive does not
+    SmBrep* pWork = sm_DefeaturedCopy( pBrep, sIndices );
+    if( pWork == NULL )
+        pWork = sm_WithoutFaces( pBrep, sIndices, TRUE );
+    if( pWork == NULL )
+        return SM_ERR;
+    SmObjDelete sCleanWork( pWork );
+    return sm_Replace( pBrep, pWork );
+}

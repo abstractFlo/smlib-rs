@@ -427,6 +427,27 @@ impl Brep {
         check(unsafe { ffi::cs_replace_faces(self.mut_ptr(), faces.as_ptr(), faces.len(), distance, movement.as_ptr()) })
     }
 
+    /// Rounds taken off: the fillet faces and the faces around them extended over them, in place.
+    /// A fillet that cannot go on its own (it ends on other fillets or a rounded corner) goes
+    /// with its group. Gives the indices, in `faces()` order before, of every face that went.
+    /// The body changes only when the result is sound; a face that is no fillet fails.
+    pub fn remove_fillet_faces(&mut self, faces: &[FaceHandle]) -> Result<Vec<u32>> {
+        let faces: Vec<_> = faces.iter().map(|face| face.0).collect();
+        let mut removed = vec![0u32; self.faces().len()];
+        let mut count = 0usize;
+        check(unsafe { ffi::cs_remove_fillet_faces(self.mut_ptr(), faces.as_ptr(), faces.len(), removed.as_mut_ptr(), removed.len(), &mut count) })?;
+        removed.truncate(count);
+        Ok(removed)
+    }
+
+    /// Any faces taken off, in place: the faces around them extended over them and trimmed where
+    /// they meet, a chamfer, a round or the side of a step healed over. Faces that touch go as one.
+    /// The body changes only when the result is sound.
+    pub fn delete_faces(&mut self, faces: &[FaceHandle]) -> Result<()> {
+        let faces: Vec<_> = faces.iter().map(|face| face.0).collect();
+        check(unsafe { ffi::cs_delete_faces(self.mut_ptr(), faces.as_ptr(), faces.len()) })
+    }
+
     // ---- new bodies from this one ----
 
     /// A shell: the body hollowed by `distance` (negative: inwards), open at `open_faces`.

@@ -215,6 +215,12 @@ int cs_squeeze_face(CsBrep* brep, CsFace* face, double tolerance);
 /* faces given new surfaces, their neighbours extended or trimmed to meet them (SmBrep::LocalOperation):
    each surface offset by `distance` out of the body (negative: into it), then moved by `move` (smlib-rs) */
 int cs_replace_faces(CsBrep* brep, CsFace* const* faces, size_t face_count, double distance, const double move[3]);
+/* fillets (and the corner faces between them) taken off, the faces around them extended over them
+   (SmApiRemoveFilletFaces); `removed` gets the indices, in the body's face order before, of every face
+   that went, up to `capacity` of them, and `count` how many there were (smlib-rs) */
+int cs_remove_fillet_faces(CsBrep* brep, CsFace* const* faces, size_t face_count, uint32_t* removed, size_t capacity, size_t* count);
+/* any faces taken off, the faces around them extended over them (SmApiDeleteFaces, smlib-rs) */
+int cs_delete_faces(CsBrep* brep, CsFace* const* faces, size_t face_count);
 int cs_sweep_along_planar_path(CsCurve* const* profile, size_t profile_count, CsCurve* const* path, size_t path_count, int move_profile, int cap_ends, CsBrep** result);
 
 /* ---- moves: a brep (kind 0) or a curve (kind 1) ---- */

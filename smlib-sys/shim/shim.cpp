@@ -1445,6 +1445,36 @@ int cs_replace_faces(CsBrep* value, CsFace* const* faces, size_t faceCount, doub
     CS_CATCH("SmBrep::LocalOperation")
 }
 
+static SmTArray<SmFace*> faceList(CsFace* const* faces, size_t faceCount)
+{
+    SmTArray<SmFace*> list;
+    for (size_t index = 0; index < faceCount; ++index)
+        list.Add(asFace(faces[index]));
+    return list;
+}
+
+int cs_remove_fillet_faces(CsBrep* value, CsFace* const* faces, size_t faceCount, uint32_t* removed, size_t capacity, size_t* count)
+{
+    CS_TRY
+    clearTrail();
+    SmTArray<ULONG> indices;
+    CS_CHECK("SmApiRemoveFilletFaces", SmApiRemoveFilletFaces(asBrep(value), faceList(faces, faceCount), indices));
+    *count = indices.GetSize();
+    for (size_t index = 0; index < indices.GetSize() && index < capacity; ++index)
+        removed[index] = static_cast<uint32_t>(indices[static_cast<ULONG>(index)]);
+    return 0;
+    CS_CATCH("SmApiRemoveFilletFaces")
+}
+
+int cs_delete_faces(CsBrep* value, CsFace* const* faces, size_t faceCount)
+{
+    CS_TRY
+    clearTrail();
+    CS_CHECK("SmApiDeleteFaces", SmApiDeleteFaces(asBrep(value), faceList(faces, faceCount)));
+    return 0;
+    CS_CATCH("SmApiDeleteFaces")
+}
+
 int cs_sweep_along_planar_path(CsCurve* const* profile, size_t profileCount, CsCurve* const* path, size_t pathCount, int moveProfile, int capEnds, CsBrep** result)
 {
     SmTArray<SmCurve*> profileList = curveList(profile, profileCount);
