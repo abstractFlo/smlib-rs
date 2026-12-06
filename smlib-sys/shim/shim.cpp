@@ -1407,6 +1407,44 @@ int cs_squeeze_face(CsBrep* value, CsFace* target, double tolerance)
     CS_CATCH("SmApiSqueezeFace")
 }
 
+int cs_replace_faces(CsBrep* value, CsFace* const* faces, size_t faceCount, double distance, const double move[3])
+{
+    CS_TRY
+    clearTrail();
+    SmBrep* brep = asBrep(value);
+    const SmContext& context = *SmApiGetOrCreateContext();
+    const SmVector3d movement = asVec(move);
+    SmTArray<SmFace*> targets;
+    SmTArray<SmSurface*> surfaces;
+    for (size_t index = 0; index < faceCount; ++index)
+    {
+        SmFace* face = asFace(faces[index]);
+        SmSurface* base = face->GetSurface();
+        SmSurface* surface = nullptr;
+        if (distance != 0.0)
+        {
+            // the surface's normal points out of the body unless the upward faceuse bounds the inside
+            const SmFaceuse* upward = face->GetUpwardFaceuse();
+            const SmRegion* region = upward && upward->GetShell() ? upward->GetShell()->GetRegion() : nullptr;
+            const bool inward = region && region != brep->GetInfiniteRegion() && region->IsVoid() != TRUE;
+            const SmStatus offset = base->CreateOffsetSurface(context, inward ? -distance : distance, SmApproxTol3d(), surface);
+            if (offset != SM_SUCCESS || !surface)
+                return fail("SmSurface::CreateOffsetSurface", offset == SM_SUCCESS ? SM_ERR_NULL_POINTER : offset);
+        }
+        else
+        {
+            CS_CHECK("SmSurface::Copy", base->Copy(context, surface));
+        }
+        if (movement.Length() > 0.0)
+            CS_CHECK("SmApiTranslate", SmApiTranslate(surface, movement));
+        targets.Add(face);
+        surfaces.Add(surface);
+    }
+    CS_CHECK("SmBrep::LocalOperation", brep->LocalOperation(targets, surfaces));
+    return 0;
+    CS_CATCH("SmBrep::LocalOperation")
+}
+
 int cs_sweep_along_planar_path(CsCurve* const* profile, size_t profileCount, CsCurve* const* path, size_t pathCount, int moveProfile, int capEnds, CsBrep** result)
 {
     SmTArray<SmCurve*> profileList = curveList(profile, profileCount);

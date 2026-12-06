@@ -416,6 +416,17 @@ impl Brep {
         check(unsafe { ffi::cs_squeeze_face(self.mut_ptr(), face.0, tolerance) })
     }
 
+    /// The faces moved out of the body by `distance` (negative: into it) and then by `movement`,
+    /// their neighbours extended or trimmed to meet them, in place: a push or pull of any face,
+    /// a hole made wider or moved. Fails where the neighbours cannot reach the new faces; where
+    /// they would have to change shape to follow (a round beside the face) or a loop ends up
+    /// outside its face, it answers success with a body that is not sound, so check the result
+    /// (`is_manifold_solid`, its volume against a mesh of it).
+    pub fn replace_faces(&mut self, faces: &[FaceHandle], distance: f64, movement: Vector) -> Result<()> {
+        let faces: Vec<_> = faces.iter().map(|face| face.0).collect();
+        check(unsafe { ffi::cs_replace_faces(self.mut_ptr(), faces.as_ptr(), faces.len(), distance, movement.as_ptr()) })
+    }
+
     // ---- new bodies from this one ----
 
     /// A shell: the body hollowed by `distance` (negative: inwards), open at `open_faces`.

@@ -212,6 +212,9 @@ int cs_stitch_into_solid(CsBrep* brep, int* solid);
 int cs_unify_normals(CsBrep* brep, CsFace* start, uint32_t samples, CsFace** flipped, size_t capacity, size_t* count);
 /* a sliver face pulled into a point, its neighbours meeting there (smlib-rs) */
 int cs_squeeze_face(CsBrep* brep, CsFace* face, double tolerance);
+/* faces given new surfaces, their neighbours extended or trimmed to meet them (SmBrep::LocalOperation):
+   each surface offset by `distance` out of the body (negative: into it), then moved by `move` (smlib-rs) */
+int cs_replace_faces(CsBrep* brep, CsFace* const* faces, size_t face_count, double distance, const double move[3]);
 int cs_sweep_along_planar_path(CsCurve* const* profile, size_t profile_count, CsCurve* const* path, size_t path_count, int move_profile, int cap_ends, CsBrep** result);
 
 /* ---- moves: a brep (kind 0) or a curve (kind 1) ---- */

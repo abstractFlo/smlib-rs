@@ -8,6 +8,14 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Added
+
+- `Brep::replace_faces` (`SmBrep::LocalOperation`): faces moved in place, out of the body by a
+  distance (negative: into it) and then by a vector, their neighbours extended or trimmed to meet
+  them: a face pushed or pulled, a hole made wider or moved, a round body made thicker. Where the
+  neighbours would have to change shape to follow, it answers success with a body that is not
+  sound, so the result is to be checked.
+
 ## [0.1.16] - 2026-12-04
 
 Based on NVIDIA usd-brep 1.0.2.
