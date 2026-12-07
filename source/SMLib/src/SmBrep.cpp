@@ -27019,10 +27019,12 @@ SmStatus SmBrep::StitchAndOrient
    SmBoolean bAllowSpineEdges,          // in : TRUE = allow creation of spine edges, FALSE = don't
                                         //      default:[FALSE]
    SmTArray<SmFace*> * pOptFacesToSwap, // in : optional array of faces to swap UV after import. Included to reduce redundant calls to SwapUV.
-   SmBoolean * pbJustUnify)             // in : optional flag to force the orient call to only unify the normals.
+   SmBoolean * pbJustUnify,             // in : optional flag to force the orient call to only unify the normals.
+   SmBoolean bOrientOnlyWhenStitched)   // in : smlib-rs: TRUE = the faces are oriented already: orient them
+                                        //      again only when stitching glued an edge or left a lamina one
 {
   ULONG  lNumLamina=0;
-  ULONG  lNumStitched;
+  ULONG  lNumStitched = 0;
   double dMaxVGap, dMaxEGap;
 
   // get stitching tolerance from BrepTol but not greater than 100 * SM_ZONE_TOL_3D
@@ -27039,7 +27041,7 @@ SmStatus SmBrep::StitchAndOrient
                        : dStitchTol3d ;
 
   // do the 1st stitch
-  this->StitchFaces(dXSectTol3d,        // in : max 3d distance between coincident vertex and edge pairs
+  SmStatus eStitched = this->StitchFaces(dXSectTol3d,        // in : max 3d distance between coincident vertex and edge pairs
                  lNumStitched,           // out: number of edges stitched
                  lNumLamina,         // out: number of lamina edges remaining after stitch
                  dMaxVGap,           // out: max gap found between coincident vertices considered for glueing
@@ -27054,6 +27056,7 @@ SmStatus SmBrep::StitchAndOrient
                                      //       c. not being lamina when m_bMakingManifoldSolid == TRUE
 
   // when lamina edges remain
+  ULONG lNumStitchedFirst = lNumStitched;
   if (lNumLamina > 1)
     {
       // pick a larger tolerance for the second pass
@@ -27061,10 +27064,15 @@ SmStatus SmBrep::StitchAndOrient
       dXSectTol3d = (dStitchTol3d <= 0.0) ? dXSectTol3d * 20.0 : dXSectTol3d * 10.0 ;
 
       // try 2nd stitch with larger tolerance
-      this->StitchFaces(dXSectTol3d, lNumStitched, lNumLamina, dMaxVGap, dMaxEGap, NULL, bAllowSpineEdges) ;
+      if ( this->StitchFaces(dXSectTol3d, lNumStitched, lNumLamina, dMaxVGap, dMaxEGap, NULL, bAllowSpineEdges) != SM_SUCCESS )
+        { eStitched = SM_ERR; }
     }
 
   // and orient faces
+  // smlib-rs: faces oriented before a stitch that changed nothing keep their orientation
+  if ( bOrientOnlyWhenStitched && eStitched == SM_SUCCESS && lNumStitchedFirst == 0 && lNumStitched == 0 && lNumLamina == 0 )
+    { return SM_SUCCESS; }
+
   SmBoolean bNormalsOutward = TRUE;
   SmBoolean rbMaybeNotClosedSolid = FALSE; //out
   SmBoolean bJustUnifyNormals = (lNumLamina > 0);  // if not a closed solid

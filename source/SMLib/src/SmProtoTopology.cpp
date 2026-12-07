@@ -219,7 +219,8 @@ static int sm_ClassifyParamOnFaces    // rtn: Pt Classify value: 1 = On pFace1, 
   SmFace           * pFace1,          // in : 1st TgtFace to check for pt containment
   const SmExtent2d & sDomain1,        // in : TgtFace1 UV Domain
   SmFace           * pFace2,          // in : 2nd TgtFace to check for pt containment
-  const SmExtent2d & sDomain2)        // in : TgtFace2 UV Domain
+  const SmExtent2d & sDomain2,        // in : TgtFace2 UV Domain
+  SmBoolean          bOnBrepEdge = FALSE) // in : TRUE = the point lies on an Edge of the Brep: inside neither Face (smlib-rs)
 {
   // quick BBox containment check
   SmBoolean bInFace1 = sDomain1.ContainsPoint2d( sFaceUVParam, SM_EFF_ZERO) ; //cbiTol: need uv-space tol.
@@ -228,6 +229,11 @@ static int sm_ClassifyParamOnFaces    // rtn: Pt Classify value: 1 = On pFace1, 
   // low work case - TgtUVParam is in only one TgtFace Domain BBox
   if     (bInFace1==TRUE  && bInFace2==FALSE) { return 1 ; }
   else if(bInFace1==FALSE && bInFace2==TRUE ) { return 2 ; }
+
+  // a point on an Edge classifies to the inside of neither Face: the classifications below
+  // could only return 0 (smlib-rs)
+  if(bOnBrepEdge)
+    { return 0 ; }
 
   // arrive here when UVPoint has to be classified against the Faces' boundaries
 
@@ -5558,6 +5564,8 @@ SmStatus SmProtoTopologyManager::UpdateFaces
 
       // classify pEU->MidPoint against both split child faces
       SmZoneTol3d sFaceZoneTol3d = SmTol::GetZoneTol3d_ForXSectResult( pOldFace, pNewFace) ;
+      // an EdgeDefinition already imprinted into this Brep lies on one of its Edges (smlib-rs)
+      SmBoolean bOnBrepEdge = pED->GetFinalEdge( iWhichBrep) != NULL ;
       iWhich = sm_ClassifyParamOnFaces  // rtn: Pt Classify value: 1 = On pFace1, 2 = On pFace2, 0 = not classifable (could be on both Faces)
                  (sFaceUVParam,         // in : Target UVParam to classify
                   sFaceZoneTol3d,       // in : obj ZoneTol3d assoc with UVParam, usually not this face
@@ -5565,7 +5573,8 @@ SmStatus SmProtoTopologyManager::UpdateFaces
                   pOldFace,             // in : 1st TgtFace to check for pt containment
                   sOldDomain,           // in : TgtFace1 UV Domain
                   pNewFace,             // in : 2nd TgtFace to check for pt containment
-                  sNewDomain) ;         // in : TgtFace2 UV Domain
+                  sNewDomain,           // in : TgtFace2 UV Domain
+                  bOnBrepEdge) ;        // in : TRUE = the point lies on an Edge: only the domains can place it
 
       // when UVParam classifies to just Child1 face - no work - pED->PE is already in the right child face
       if     (iWhich == 1)

@@ -8,6 +8,18 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Changed
+
+- Booleans, sweeps and rounds take less time on bodies with many faces, such as raised or sunk
+  text, with the same results. A boolean skips pairs of faces that cannot meet (their boxes lie
+  apart, or one lies inside the other's cylinder), checks a curve on two coincident faces only
+  against the edges near it, and places an imprinted edge without classifying it again. Stitching
+  splits no edge at its own end, keeps the gap it measured when it picks what to keep, and finds
+  the side of a one-sided edge without building curves it drops again. After a round or chamfer
+  has oriented the faces, the stitch that follows orients them again only when it changed
+  something. Measured in cadler (exact run of a slider tick, median of 3): a coaster with text
+  266 → 148 ms, a keychain tag 228 → 145 ms, a name sign 425 → 177 ms.
+
 ## [0.1.18] - 2026-12-06
 
 Based on NVIDIA usd-brep 1.0.2.

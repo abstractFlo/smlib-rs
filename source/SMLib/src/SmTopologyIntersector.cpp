@@ -1637,6 +1637,24 @@ SmStatus SmTopologyIntersector::IntersectTopology()
   ULONG lNumFaces2 = sFaces2.GetSize();
   SmBoolean bDoLamina;
 
+  // smlib-rs: each face's box, grown by a hundredth of its size against boxes that sample
+  // arcs, so a pair of faces whose boxes lie apart, or one face inside the other's cylinder,
+  // is not intersected: they share no point, and a pair without curves or points adds nothing
+  std::vector<SmExtent3d> sFaceBoxes1( lNumFaces1 ), sFaceBoxes2( lNumFaces2 );
+  std::vector<char>       sHasBox1( lNumFaces1, 0 ), sHasBox2( lNumFaces2, 0 );
+  auto boxFaces = []( const SmTArray<SmFace*> & crFaces, std::vector<SmExtent3d> & rBoxes, std::vector<char> & rHasBox )
+    {
+      for ( ULONG iFace = 0; iFace < crFaces.GetSize(); iFace++ )
+        {
+          if ( crFaces[iFace]->CalculateBoundingBox( rBoxes[iFace] ) != SM_SUCCESS )
+            { continue; }
+          rBoxes[iFace].ExpandAbsolute( 0.01 * rBoxes[iFace].GetSize().Length() );
+          rHasBox[iFace] = 1;
+        }
+    };
+  boxFaces( sFaces1, sFaceBoxes1, sHasBox1 );
+  boxFaces( sFaces2, sFaceBoxes2, sHasBox2 );
+
 #ifdef SM_DEBUG_CODE
 ULONG     di ;
 SmBoolean bDebugMe   = FALSE ;         // Dump&Draw every FacePair before XSect, 
@@ -1832,6 +1850,19 @@ TCHAR     sDebugBuff[SM_TBLOCK_SIZE] ;
 #else // SM_USE_OLDTOL
           SM_OLDTOL_LINE double dTol = this->GetThisApproxTol3d();
 #endif // SM_USE_OLDTOL
+
+          // smlib-rs: faces that share no point give no curves and no points
+          if ( sHasBox1[ii] && sHasBox2[jj] )
+            {
+              SmExtent3d sBox1 = sFaceBoxes1[ii];
+              SmExtent3d sBox2 = sFaceBoxes2[jj];
+              sBox1.ExpandAbsolute( dTol );
+              sBox2.ExpandAbsolute( dTol );
+              if (   sBox1.AreDisjoint( sBox2 )
+                  || sm_BoxInsideCylinder( *pF1->GetSurface(), sBox2, dTol )
+                  || sm_BoxInsideCylinder( *pF2->GetSurface(), sBox1, dTol ) )
+                { continue; }
+            }
 
           // For coincident surfaces, all we have to do is Relate() them,
           // the rest is already done.  Create a ProtoFace.

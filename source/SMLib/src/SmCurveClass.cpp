@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmCurveClass.cpp
@@ -28,6 +29,7 @@
 #include <SmSurface.h>
 #include <SmPlane.h>
 #include <SmCurveCache.h>
+#include <SmTree.h>
 #include <SmTrimSrfCache.h>
 #include <SmCrvOnSurf.h>
 #include <SmLine.h>
@@ -20837,3 +20839,125 @@ SmDisplayList * SmCurveInterval::Draw() const
 /*******************************************************************//****
   END SmCurveInterval method implementations
 *************************************************************************/
+
+/*******************************************************************//**
+PURPOSE: Grow rBox by the boxes of the tree nodes below pNode whose spans
+   meet crInterval (smlib-rs).
+
+NOTES: A node whose span interval is not known counts as meeting it.
+***********************************************************************/
+static void sm_AddTreeBoxOver
+  (const SmTreeNode * pNode,       // in : node of a curve cache tree
+   const SmExtent1d & crInterval,  // in : curve interval of interest
+   SmExtent3d       & rBox,        // i/o: box grown by the nodes found
+   SmBoolean        & rbFound)     // i/o: TRUE once rBox holds a node's box
+{
+  if ( pNode == NULL )
+    { return; }
+  SmBoolean bWhollyInside = FALSE;
+  if (   pNode->m_pData != NULL
+      && (pNode->m_eAuxDataType == SM_AD_BEZIER_CURVE || pNode->m_eAuxDataType == SM_AD_CURVE_DATA) )
+    {
+      const SmExtent1d & crSpan = ((const SmBezierAux1d*)pNode->m_pData)->m_sIvl;
+      if ( crSpan.GetMin() <= crSpan.GetMax() )
+        {
+          if ( crSpan.GetMax() < crInterval.GetMin() || crSpan.GetMin() > crInterval.GetMax() )
+            { return; }
+          bWhollyInside = crSpan.GetMin() >= crInterval.GetMin() && crSpan.GetMax() <= crInterval.GetMax();
+        }
+    }
+  if ( bWhollyInside || (pNode->m_pChild1 == NULL && pNode->m_pChild2 == NULL) )
+    {
+      if ( rbFound ) { rBox.Union( pNode->m_sBBox, rBox ); }
+      else           { rBox = pNode->m_sBBox; rbFound = TRUE; }
+      return;
+    }
+  sm_AddTreeBoxOver( pNode->m_pChild1, crInterval, rBox, rbFound );
+  sm_AddTreeBoxOver( pNode->m_pChild2, crInterval, rBox, rbFound );
+} // end sm_AddTreeBoxOver
+
+/*******************************************************************//**
+PURPOSE: The box of the part of a 3D curve over crInterval: the control
+   polygons of the Bezier spans of its cache tree that meet the interval,
+   which hold that part of the curve.
+
+NOTES: Added in smlib-rs. GlobalCurveIntersect() tests the boxes of two
+   whole curves the same way before it intersects them.
+***********************************************************************/
+SmBoolean SmFaceBoundaryBoxes::GetCurveBox
+  (const SmCurve    * cpCurve,     // in : curve to bound
+   const SmExtent1d & crInterval,  // in : part of the curve that matters
+   SmExtent3d       & rBox)        // out: box holding that part
+{
+  if ( cpCurve == NULL || cpCurve->GetDim() != 3 )
+    { return FALSE; }
+  SmExtent1d sNatural = cpCurve->GetNaturalInterval();
+  if ( crInterval.GetMin() < sNatural.GetMin() || crInterval.GetMax() > sNatural.GetMax() )
+    { return FALSE; }
+  SmCurveCache * pCache = (SmCurveCache*)SmCacheMgr::GetOrCreateObjectCache( SM_OC_CURVE, cpCurve );
+  if ( pCache == NULL || pCache->GetTree() == NULL )
+    { return FALSE; }
+  SmBoolean bFound = FALSE;
+  sm_AddTreeBoxOver( pCache->GetTree()->GetTopNode(), crInterval, rBox, bFound );
+  return bFound;
+} // end SmFaceBoundaryBoxes::GetCurveBox
+
+/*******************************************************************//**
+PURPOSE: Build the boxes of a face's edges and vertices (smlib-rs).
+
+NOTES: See the class comment.
+***********************************************************************/
+SmFaceBoundaryBoxes::SmFaceBoundaryBoxes
+  (const SmFace & crFace)          // in : face whose boundary is boxed
+: m_bComplete(TRUE)
+{
+  crFace.GetEdges( m_sEdges );
+  crFace.GetVertices( m_sVertices );
+  m_sEdgeBoxes.SetSize( m_sEdges.GetSize() );
+  for ( ULONG ii = 0; ii < m_sEdges.GetSize() && m_bComplete; ii++ )
+    {
+      const SmEdge * cpEdge = m_sEdges[ii];
+      if ( !GetCurveBox( cpEdge->GetCurve(), cpEdge->GetInterval(), m_sEdgeBoxes[ii] ) )
+        { m_bComplete = FALSE; }
+      else
+        { m_sEdgeBoxes[ii].ExpandAbsolute( SmTol::GetZoneTol3d( cpEdge ) ); }
+    }
+  m_sVertexTols.SetSize( m_sVertices.GetSize() );
+  for ( ULONG ii = 0; ii < m_sVertices.GetSize(); ii++ )
+    { m_sVertexTols[ii] = SmTol::GetZoneTol3d( m_sVertices[ii] ); }
+} // end SmFaceBoundaryBoxes constructor
+
+/*******************************************************************//**
+PURPOSE: The edges and vertices of the face near a 3D curve (smlib-rs).
+
+NOTES: Those left out lie farther from the curve's box than the sum of the
+   classification's SrcZoneTol3d and their own ZoneTol3d, the XSectTol3d
+   that IntersectEdges() and IntersectVertices() solve with. The box is
+   grown by a hair more than that so rounding never leaves one out.
+***********************************************************************/
+SmBoolean SmFaceBoundaryBoxes::GetNear
+  (const SmCurveClassification & crCurveClassification,  // in : 3D curve being classified against the face
+   SmTArray<SmVertex*>         & rVertices,              // out: the face's vertices near it
+   SmTArray<SmEdge*>           & rEdges) const           // out: the face's edges near it
+{
+  rVertices.ReSet();
+  rEdges.ReSet();
+  SmExtent3d sCurveBox;
+  if ( !m_bComplete || !GetCurveBox( crCurveClassification.GetCurve(), crCurveClassification.GetInterval(), sCurveBox ) )
+    { return FALSE; }
+  double dSrcZoneTol3d = SmTol::GetSrcZoneTol3d( &crCurveClassification );
+  sCurveBox.ExpandAbsolute( dSrcZoneTol3d * (1.0 + 1.0e-6) + SM_EFF_ZERO );
+  for ( ULONG ii = 0; ii < m_sVertices.GetSize(); ii++ )
+    {
+      if ( sCurveBox.ContainsPoint3d( m_sVertices[ii]->GetPoint(), m_sVertexTols[ii] * (1.0 + 1.0e-6) ) )
+        { rVertices.Add( m_sVertices[ii] ); }
+    }
+  for ( ULONG ii = 0; ii < m_sEdges.GetSize(); ii++ )
+    {
+      SmExtent3d sEdgeBox = m_sEdgeBoxes[ii];
+      sEdgeBox.ExpandAbsolute( SM_EFF_ZERO );
+      if ( !sEdgeBox.AreDisjoint( sCurveBox ) )
+        { rEdges.Add( m_sEdges[ii] ); }
+    }
+  return TRUE;
+} // end SmFaceBoundaryBoxes::GetNear

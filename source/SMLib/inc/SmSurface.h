@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmSurface.h
@@ -2845,5 +2846,10 @@ SmStatus smsurf_IsPointOnNormal(const SmSurface  & crSurface,                  /
                                 double           & rdDropToSurf,               // out: when rbGoodPoint == TRUE, set to SurfPt/TestPt dist                          
                                                                                //    :   rbGoodPoint == FALSE, set to 0.0                                           
                                 double           & rdApproxDev) ;              // out: deviation between 3dPoint and srfNormalLine                                  
+
+// smlib-rs: does the box lie wholly inside the cylinder crSurface, more than dTol3d from its
+// wall? FALSE when crSurface is no cylinder. A surface or face in such a box shares no point
+// with the cylinder.
+SM_EXPORT SmBoolean sm_BoxInsideCylinder(const SmSurface & crSurface, const SmExtent3d & crBox, double dTol3d) ;
 
 #endif // __SMSURFACE_H__

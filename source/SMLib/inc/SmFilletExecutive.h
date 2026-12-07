@@ -452,6 +452,9 @@ public:
   void     SetRollRailsPastSeams     (SmBoolean bRoll)             { m_bRollRailsPastSeams  = bRoll; }
   SmBoolean m_bRollRailsPastSeams = FALSE;
   void     SetDoTrimming             (SmBoolean bDoTrim)           { m_bDoTrimming          = bDoTrim; }
+  // smlib-rs: TRUE once DoFillet() has oriented the target Brep's faces after trimming
+  SmBoolean GetOrientedSurfaces      ()                      const { return m_bOrientedSurfaces; }
+  SmBoolean m_bOrientedSurfaces = FALSE;
   SmStatus SetBevelCorner            (SmVertex * pCornerVert);
   SmStatus SetFilletBrepEdgeMap      ();
   void     SetSelfIntersectionHandler(SmSelfIntersectionHandler *pSelfIntersectionHandler)

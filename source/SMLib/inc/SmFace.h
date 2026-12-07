@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmFace.h 
@@ -378,8 +379,10 @@ public:
                                                      //      If this is the only classification call, then CrvClassif is complete 
                                                      //      and may be used as returned. 
                                                      //      NULL to ignore, default:[NULL] 
-    SmBoolean               bUVSpaceOkay=TRUE        // in : TRUE = okay to try UVSpace Classification if 3Space classification is dodgey (tolerant cases) 
+    SmBoolean               bUVSpaceOkay=TRUE,       // in : TRUE = okay to try UVSpace Classification if 3Space classification is dodgey (tolerant cases) 
                                                      //      FALSE= don't use UVSpace because UVTrimCurves are not known to be valid, default:[TRUE] 
+    const SmFaceBoundaryBoxes * cpOptBoundaryBoxes=NULL // in : smlib-rs: this face's boundary boxes, so a 3D curve is only
+                                                     //      intersected with the edges and vertices near it, NULL = with all, default:[NULL]
    ) const;                                          
 
 

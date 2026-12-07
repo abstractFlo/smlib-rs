@@ -9,6 +9,7 @@
 
 #include "SmMath.h"
 #include "StdAfx.h"
+#include <optional>
 
 #include <nurbs.h>
 #include <SmFace.h>
@@ -8938,8 +8939,10 @@ SmStatus SmFace::CurveOnClassify
                                                      //      If this is the only classification call, then CrvClassif is complete 
                                                      //      and may be used as returned. 
                                                      //      NULL to ignore, default:[NULL] 
-  SmBoolean               bUVSpaceOkay)              // in : TRUE = okay to use and create uv trim curves 
+  SmBoolean               bUVSpaceOkay,              // in : TRUE = okay to use and create uv trim curves 
                                                      //      FALSE= don't try to create UVTrimCurves because they are not known to be valid, default:[TRUE]
+  const SmFaceBoundaryBoxes * cpOptBoundaryBoxes)    // in : smlib-rs: this face's boundary boxes, so a 3D curve is only
+                                                     //      intersected with the edges and vertices near it, NULL = with all
  const
 {
   // check input
@@ -9086,6 +9089,16 @@ static ULONG lDebugCount2= 0 ;
           // 1st intersect face vertices with the curve - insert xsects into classification
           SmVertex            *aData[30];
           SmTArray<SmVertex*>  sVertices(30,aData);
+          SmEdge *aData2[30];
+          SmTArray<SmEdge*> sEdges(30,aData2);
+
+          // smlib-rs: with the face's boundary boxes, only the vertices and edges near the curve:
+          // the others are farther from it than their XSectTol3d and give no intersection
+          SmBoolean bNearOnly =    cpOptBoundaryBoxes != NULL
+                                && !bHasBigGaps
+                                && !rCurveClassification.GetTgtLoopsOnly()
+                                && cpOptBoundaryBoxes->GetNear( rCurveClassification, sVertices, sEdges );
+          if ( !bNearOnly )
           GetVertices(sVertices,                                // out: Tgt vertices to check
                       NULL,                                     // in : opt TCulling AttribId, only get vtxs with attrib of this id
                       rCurveClassification.GetTgtLoopsOnly(),   // in : TRUE           = Only classify against Loops pTgtLoops
@@ -9131,8 +9144,7 @@ static ULONG lDebugCount2= 0 ;
 #endif // SM_DEBUG_CODE
 
           // 2nd intersect face edges with the curve - insert xsects into classification
-          SmEdge *aData2[30];
-          SmTArray<SmEdge*> sEdges(30,aData2);
+          if ( !bNearOnly )
           GetEdges( sEdges,                                   // out: Tgt Edges
                     NULL,                                     // in : opt Culling AttribId, only get vtxs with attrib of this id
                     rCurveClassification.GetTgtLoopsOnly(),   // in : TRUE           = Only classify against Loops pTgtLoops
@@ -11936,6 +11948,14 @@ SmBoolean bDebugMe = FALSE;
 #endif // SM_DEBUG_CODE
 
   // Classify the intersection curves against the Faces.
+  // smlib-rs: with many curves, the boundary of each face is boxed once, so each curve is only
+  // intersected with the edges and vertices near it
+  std::optional<SmFaceBoundaryBoxes> sThisBoxes, sOtherBoxes;
+  if ( s3DCurves.GetSize() >= 8 )
+    {
+      sThisBoxes.emplace( *this );
+      sOtherBoxes.emplace( *pOtherFace );
+    }
   for(ii=0;ii<s3DCurves.GetSize();ii++)
     {
       // If the intersection curve is a point
@@ -11997,10 +12017,10 @@ SmBoolean bDebugMe = FALSE;
       SmObjDelete sCleanCC2(pCrvClass2) ;
   
       // Classify XSect against thisFace
-      SER(CurveOnClassify(TRUE,*pCrvClass1)) ;
+      SER(CurveOnClassify(TRUE,*pCrvClass1, FALSE, FALSE, NULL, TRUE, sThisBoxes ? &*sThisBoxes : NULL)) ;
   
       // Classify XSect against otherFace
-      SER(pOtherFace->CurveOnClassify(TRUE,*pCrvClass2)) ;
+      SER(pOtherFace->CurveOnClassify(TRUE,*pCrvClass2, FALSE, FALSE, NULL, TRUE, sOtherBoxes ? &*sOtherBoxes : NULL)) ;
   
 #ifdef SM_DEBUG_CODE
        if(bDebugMe) 

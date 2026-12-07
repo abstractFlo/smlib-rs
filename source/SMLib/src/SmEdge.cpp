@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmEdge.cpp
@@ -1184,6 +1185,30 @@ SmBoolean bDebugMe=FALSE;
   //SmOrientType eOr1, eOr2, eOr3;
   SmPoint3d sFirstPnt1;
       
+  // smlib-rs: a lamina edge bounds one face, so a face meeting it at more than 10 degrees lies in
+  // its one sector. The first pass below answers 1 from the edge's face and the classified face
+  // alone then; the radial partner (the same face's other side) need not be evaluated for it.
+  // The classified face's binormal comes from its surface without building a UV trim curve:
+  // stitching glues that edge away and drops the curve again.
+  if ( bLaminaEdge )
+    {
+      SmVector3d sQuickPnt1, sQuickBin1, sQuickTan1;
+      SmVector3d sQuickPnt3, sQuickBin3, sQuickTan3;
+      double dQuickAng2 = 0.0;
+      if (   cpEU->EvaluateBinormalStepOff( dThisParam, 0.0, sQuickPnt1, sQuickBin1, &sQuickTan1, NULL, &sStartPoint ) == SM_SUCCESS
+          && cpEdgeuseToClassify->EvaluateBinormalStepOff( dOtherParam, 0.0, sQuickPnt3, sQuickBin3, &sQuickTan3, NULL, &sStartPoint, &sQuickTan1, NULL, FALSE ) == SM_SUCCESS
+          && sQuickTan1.Unitize() == SM_SUCCESS )
+        {
+          sQuickBin3 = sQuickTan1 * sQuickBin3 * sQuickTan1;
+          if (   sQuickBin1.AngleBetween( sQuickBin3, dQuickAng2 ) == SM_SUCCESS
+              && dQuickAng2 > 10.0 * SM_PI / 180 )
+            {
+              rlResult = 1;
+              return SM_SUCCESS;
+            }
+        }
+    }
+
   while (!bDone) 
     {
       // starting at the edge and moving inward as needed 

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /******************************************************************//**
 * FILE NAME --- SmBrep.h
@@ -1411,7 +1412,9 @@ public:
                                                                          //      don't
                            SmTArray<SmFace*> * pOptFacesToSwap = NULL,   // in : optional array of faces to swap UV after import.
                                                                          //      Included to reduce redundant calls to SwapUV.
-                           SmBoolean * pbJustUnify = NULL);              // in : optional flag to force the orient call to only unify the normals.
+                           SmBoolean * pbJustUnify = NULL,               // in : optional flag to force the orient call to only unify the normals.
+                           SmBoolean bOrientOnlyWhenStitched = FALSE);   // in : smlib-rs: TRUE = the faces are oriented already: orient them
+                                                                         //      again only when stitching glued an edge or left a lamina one
 
   SmStatus ShrinkGeometry() ;
 

@@ -2085,7 +2085,7 @@ SmApiStatus SmApiFilletEdges
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient();
+    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2133,7 +2133,7 @@ SmApiStatus SmApiFilletEdgesRolled
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient();
+    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2185,7 +2185,7 @@ SmApiStatus SmApiFilletEdgesPerEdge
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient();
+    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2274,7 +2274,7 @@ SmApiStatus SmApiChamferEdgesTwoDistances
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient();
+    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2325,7 +2325,7 @@ SmApiStatus SmApiVariableRadiusFillet
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient();
+    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );

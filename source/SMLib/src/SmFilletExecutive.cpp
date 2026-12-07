@@ -3939,6 +3939,7 @@ SmBoolean bDebugMe = FALSE ;
 
         SmBoolean bMaybeNotSolid = false;
         m_pTargetBrep->OrientTrimmedSurfaces(true, bMaybeNotSolid, false);
+        m_bOrientedSurfaces = TRUE;
 
     } // end m_bDoTrimming check
 

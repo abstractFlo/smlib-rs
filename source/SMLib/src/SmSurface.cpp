@@ -7240,6 +7240,43 @@ SmBoolean bDebugMe = FALSE;
 } // end FindFilletMinMaxRadii
 
 /*******************************************************************//**
+PURPOSE: Does the box lie wholly inside the cylinder, more than the tolerance
+   from its wall? A surface in such a box shares no part of the cylinder.
+
+NOTES: Added in smlib-rs. The farthest point of a box from a line is one of
+   its corners, so the corners decide.
+***********************************************************************/
+SmBoolean sm_BoxInsideCylinder
+ (const SmSurface  & crSurface,  // in : the surface that may be a cylinder
+  const SmExtent3d & crBox,      // in : bounding box of the other surface
+  double             dTol3d)     // in : max allowed distance between coincident surfaces
+{
+  if ( crSurface.GetType() != SmCylinder_TYPE )
+    { return FALSE; }
+  const SmCylinder & rCylinder = static_cast<const SmCylinder &>( crSurface );
+  SmAxis2Placement sAxis;
+  double dRadius = 0.0;
+  if ( rCylinder.GetCanonical( sAxis, dRadius ) != SM_SUCCESS )
+    { return FALSE; }
+  double dInside = dRadius - dTol3d;
+  if ( dInside <= 0.0 )
+    { return FALSE; }
+  SmVector3d sDirection = sAxis.GetZAxis();
+  if ( sDirection.Unitize() != SM_SUCCESS )
+    { return FALSE; }
+  SmTArray<SmPoint3d> sCorners;
+  crBox.GetCorners( sCorners );
+  for ( ULONG ii = 0; ii < sCorners.GetSize(); ii++ )
+    {
+      SmVector3d sFromAxis = sCorners[ii] - sAxis.GetOriginRef();
+      double dAlong = sFromAxis.Dot( sDirection );
+      if ( sFromAxis.LengthSquared() - dAlong * dAlong >= dInside * dInside )
+        { return FALSE; }
+    }
+  return TRUE;
+}
+
+/*******************************************************************//**
 PURPOSE: Two little helpers for CoincidenceCheck.
 ***********************************************************************/
 static SmPoint2d s_MapUV
@@ -7334,6 +7371,11 @@ SmBoolean bDebugMe = FALSE;
 #endif // SM_USE_NEWTOL
 
   if ( sBBox0.AreDisjoint( sBBox1 ) )
+    { return SM_SUCCESS; }
+
+  // A surface wholly inside a cylinder does not touch its wall.
+  if (   sm_BoxInsideCylinder( *this,   sBBox1, dThisXSectTol3d )
+      || sm_BoxInsideCylinder( crOther, sBBox0, dThisXSectTol3d ) )
     { return SM_SUCCESS; }
 
   if ( bWholeSurfaceCoinc )

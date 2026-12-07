@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /******************************************************************//**
 * FILE NAME --- SmCurveClass.h
@@ -21,6 +22,7 @@
 
 #ifndef __SMEXTENT1D_H__
 #include <SmExtent1d.h>
+#include <SmExtent3d.h>
 #endif
 
 #ifndef __SMTOPO_TYPES_H__
@@ -894,6 +896,47 @@ public:
   SmDisplayList * DrawObjects() const;
 
 } ; // end class SmCurveClassification
+
+/*******************************************************************//**
+PURPOSE: The edges and vertices of a face with boxes round them, so a
+   classification of a 3D curve against the face solves only for those
+   near the curve (smlib-rs).
+
+NOTES: An edge's box holds the control polygons of the curve spans under
+   it, grown by the edge's ZoneTol3d; a vertex keeps its ZoneTol3d. An edge
+   or vertex outside the curve's box grown by the classification's
+   SrcZoneTol3d lies farther from the curve than their XSectTol3d, so the
+   curve/edge intersection and the vertex drop to the curve find nothing
+   there and are left out. The lists keep SmFace::GetEdges() and
+   SmFace::GetVertices() order, and hold until the face changes.
+***********************************************************************/
+class SM_EXPORT SmFaceBoundaryBoxes
+{
+public:
+  // build the boxes of crFace; IsComplete() is FALSE when an edge has none
+  explicit SmFaceBoundaryBoxes(const SmFace & crFace) ;
+
+  SmBoolean IsComplete() const { return m_bComplete ; }
+
+  // the edges and vertices near the curve of rCurveClassification over its interval,
+  // FALSE when the curve has no box (then nothing is left out)
+  SmBoolean GetNear(const SmCurveClassification & crCurveClassification,  // in : 3D curve being classified against the face
+                    SmTArray<SmVertex*>         & rVertices,              // out: the face's vertices near it
+                    SmTArray<SmEdge*>           & rEdges) const ;         // out: the face's edges near it
+
+  // the box of the part of a 3D curve over crInterval, from its cache tree:
+  // FALSE when there is none to be had
+  static SmBoolean GetCurveBox(const SmCurve    * cpCurve,     // in : curve to bound
+                               const SmExtent1d & crInterval,  // in : part of the curve that matters
+                               SmExtent3d       & rBox) ;      // out: box holding that part
+
+private:
+  SmTArray<SmEdge*>    m_sEdges ;       // the face's edges
+  SmTArray<SmExtent3d> m_sEdgeBoxes ;   // their boxes, grown by each edge's ZoneTol3d
+  SmTArray<SmVertex*>  m_sVertices ;    // the face's vertices
+  SmTArray<double>     m_sVertexTols ;  // their ZoneTol3d
+  SmBoolean            m_bComplete ;    // TRUE = every edge has a box
+} ; // end class SmFaceBoundaryBoxes
 
 #endif // !__SMCURVECLASSIFICATION_H__
 

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*********************************************************************/
 /* FILE NAME --- SmStitch.cpp                                           */
@@ -542,6 +543,33 @@ SmBoolean bDebugMe = FALSE;
     SmCurve *pCurve = pEdge->GetCurve(); NER(pCurve);
     SmBoolean bSuccess;
     SmExtent1d sEdgeDomain = pEdge->GetInterval();
+
+    // smlib-rs: a point at one of the edge's ends drops onto that end and cannot split the edge,
+    // so it is told apart without the drop. The drop point P lies no farther from the point than
+    // the curve's end E does, so P is within 2|E - point| + |E - vertex| of the vertex; when that
+    // stays inside half the boundary tolerance, the drop would end near the boundary as well.
+    {
+      const double dBoundaryTol = smos_Max( dTol, (double)pEdge->GetTolerance() );
+      const double dEndParams[2] = { sEdgeDomain.GetMin(), sEdgeDomain.GetMax() };
+      SmVertex * const pEndVertices[2] = { pEdge->GetVertex(), pEdge->GetOtherVertex( pEdge->GetVertex() ) };
+      for ( int iEnd = 0; iEnd < 2; iEnd++ )
+        {
+          SmPoint3d sEndPoint;
+          if ( pCurve->EvaluatePoint( dEndParams[iEnd], sEndPoint ) != SM_SUCCESS )
+            { continue; }
+          const double dToPoint = sEndPoint.DistanceBetween( crPoint );
+          for ( int iVertex = 0; iVertex < 2; iVertex++ )
+            {
+              if (   pEndVertices[iVertex] != NULL
+                  && 2.0 * dToPoint + sEndPoint.DistanceBetween( pEndVertices[iVertex]->GetPoint() ) <= 0.5 * dBoundaryTol )
+                {
+                  rdDistToEdge = dToPoint;
+                  reReason     = CLOSE_TO_BOUNDARY;
+                  return SM_SUCCESS;
+                }
+            }
+        }
+    }
     double dParam, dThisTol = dTol;  // This can't be too big.  [B448]
     SER(pCurve->DropPoint(sEdgeDomain,      // in : target curve allowed domain
                           crPoint,          // in : Point to drop to curve
@@ -2124,7 +2152,7 @@ SmBoolean bDebugMe = FALSE ;
                       double dMaxDistance;
                       SER(m_rStitchCallback.SelectTopologyToKeep(pE,           // in : 1st of two coincident objects to stitch together
                                                               pTestE,       // in : 2nd of two coincident objects to stitch together
-                                                              dTol,         // in : max allowed distance between coincident objects      
+                                                              dDistToCurve, // in : the gap measured between them, as DoSimpleFaceStitch() passes (smlib-rs)
                                                               dMaxDistance, // out: max distance found between two target objects
                                                               bKeepFirst)); // out: TRUE = keep TopologyElement1                 
                                                                             //      FALSE= keep TopologyElement2                 
