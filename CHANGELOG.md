@@ -8,6 +8,10 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-07
+
+Based on NVIDIA usd-brep 1.0.2.
+
 ### Changed
 
 - Booleans, sweeps and rounds take less time on bodies with many faces, such as raised or sunk
@@ -455,7 +459,8 @@ OpenUSD layer, Python bindings and build tooling, with the changes below.
   reads them instead of crashing the volume.
 - Builds with gcc 15 under `-Werror`.
 
-[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.18...HEAD
+[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.19...HEAD
+[0.1.19]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.16...v0.1.17
 [0.1.16]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.15...v0.1.16
