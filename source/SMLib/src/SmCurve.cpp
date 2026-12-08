@@ -13860,6 +13860,15 @@ SmBoolean SmCurve::IsLinear
         }
     }
 
+  // Without outputs, answered from what the curve keeps of itself, as below would find it.
+  if ( pOptLinePoint == NULL && pOptLineTangent == NULL && pOptActualDeviation == NULL )
+    {
+      if ( !m_sStraightness.m_bKnown )
+        { FindStraightness(); }
+      if ( !( m_sStraightness.m_dEndsApartSq < dTol*dTol ) )
+        { return m_sStraightness.m_bCanBeLinear && !( m_sStraightness.m_dMostOff > dTol ); }
+    }
+
   // Cannot use bounding box: not guaranteed to be tight.
 //  SmPseudoBox sPseudoBox ;
 //  CalculateBoundingBox(GetNaturalInterval(), NULL, &sPseudoBox, NULL, FALSE) ;
@@ -13943,6 +13952,49 @@ SmBoolean SmCurve::IsLinear
   return bRetVal;
 
 } // end SmCurve::IsLinear
+
+/*******************************************************************//**
+PURPOSE: Work out m_sStraightness: the samples of IsLinear() against the line
+         from the curve's start to its end.
+
+NOTES: Takes the same samples, in the same order and the same arithmetic, as
+       IsLinear() does where the ends lie at least the tolerance apart, so the
+       answer IsLinear() gives from it is the one it would work out.
+***********************************************************************/
+void SmCurve::FindStraightness() const
+{
+  SmStraightness sFound;
+  sFound.m_bKnown = TRUE;
+
+  SmExtent1d sDomain( GetNaturalInterval() );
+  SmPoint3d sStartPt, sEndPt;
+  GetEnds ( sStartPt, sEndPt );
+  SmVector3d sBaseVec( sEndPt - sStartPt );
+  sFound.m_dEndsApartSq = sBaseVec.LengthSquared();
+  sFound.m_bCanBeLinear = ( sBaseVec.Unitize() == SM_SUCCESS );
+
+  SmVector3d sPtVec[2];
+  ULONG ii, lNumSamples = 10;
+  double dNumSpans = lNumSamples-1;
+  double dDist;
+  for ( ii = 1; sFound.m_bCanBeLinear && ii < lNumSamples; ii++ )
+    {
+      double dFrac = (double)ii / dNumSpans;
+      double dT = sDomain.Evaluate( dFrac );
+      this->Evaluate( dT, 1, FALSE, sPtVec, TRUE );  // nonZeroTangent values
+      if ( smgu_LinePointDistance( sStartPt, sBaseVec, sPtVec[0], dDist ) != SM_SUCCESS )
+        { sFound.m_bCanBeLinear = FALSE; break; }
+      if ( dDist > sFound.m_dMostOff )
+        { sFound.m_dMostOff = dDist; }
+      if ( sPtVec[1].LengthSquared() <= SM_EFF_ZERO_SQ )
+        { continue; }
+      if ( !sPtVec[1].IsParallelTo(sBaseVec, 1.0) )
+        { sFound.m_bCanBeLinear = FALSE; break; }
+    }
+
+  m_sStraightness = sFound;
+
+} // end SmCurve::FindStraightness
 
 /*******************************************************************//**
 PURPOSE: Check Curve for planarity
@@ -19428,6 +19480,7 @@ void SmCurve::Notify                   // expected calls: caller->Notify(Event, 
         case SM_NO_DESTRUCTION:
             // delete the object cache
             SmCacheMgr::DeleteObjectsCache(SM_OC_CURVE,this);
+            m_sStraightness = SmStraightness();
             break;
 
         case SM_NO_ADD_TO_BREP           : break ;

@@ -43,6 +43,9 @@ NVIDIA's its SMLib is based on.
   where two hits come close enough to need it. Measured in cadler (median of 3 cold runs): a knob
   with 48 rounded edges 6611 → 6247 ms (its rounds 5861 → 5515), a heatsink's rounds 900 →
   624 ms, an organizer's chamfers 616 → 530 ms, the 600 holes' pattern 4448 → 3743 ms.
+- Rounds take less time where faces have many trim curves, with the same results: whether a curve
+  is straight is worked out once per curve and kept until the curve changes. Measured in cadler
+  (median of 3 cold runs): a knob's 48 rounds 5576 → 4953 ms.
 
 ## [0.1.19] - 2026-12-07
 

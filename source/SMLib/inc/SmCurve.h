@@ -71,10 +71,27 @@ PURPOSE: The curve is an abstract base class for all curve types.
 
 NOTES: 
 ***********************************************************************/
+/*******************************************************************//**
+PURPOSE: What SmCurve::IsLinear() finds of a curve alone, measured against the
+         line from its start to its end: worked out once, for any tolerance.
+
+NOTES: The curve is linear within a tolerance no larger than its ends are apart
+       exactly when it can be linear at all and no sample lies further than
+       the tolerance from that line.
+***********************************************************************/
+struct SmStraightness
+{
+  SmBoolean m_bKnown       = FALSE ; // TRUE = the values below are worked out
+  SmBoolean m_bCanBeLinear = FALSE ; // FALSE = a sample's tangent leaves the line, or the line has no direction
+  double    m_dEndsApartSq = 0.0 ;   // squared distance between the curve's ends
+  double    m_dMostOff     = 0.0 ;   // largest distance of a sample from the line
+} ;
+
 class SM_EXPORT SmCurve : public SmAObject
 {
 protected:
   ULONG      m_lDim   = SM_UNDEF_ULONG ;  // Dimension of the curve - typically 2 or 3
+  mutable SmStraightness m_sStraightness ; // IsLinear()'s facts of this curve; forgotten on SM_NO_PRE_EDIT (see Notify())
   SmObject * m_pOwner = NULL ;            // Pointer to an SmEdge object when used by a single Edge.
                                           //        The standalone Edge will point to this curve.
                                           // // Remove Composites
@@ -716,6 +733,7 @@ public:
                                            SmPoint3d  *pOptLinePoint = NULL,                                      // out: Point on Line                                         
                                            SmVector3d *pOptLineTangent = NULL,                                    // out: Unit Curve tangent                                    
                                            double     *pOptActualDeviation = NULL)                      const ; // out: Max deviation from linearity seen                     
+  void                    FindStraightness() const ; // fills m_sStraightness
   SmBoolean               IsPlanar        (double      dTol3d = SM_EFF_ZERO,                                    // in : max allowed deviation from Plane                    
                                            SmPoint3d  *pOptPlanePoint = NULL,                                   // out: Point on Plane                                      
                                            SmVector3d *pOptPlaneNormal = NULL,                                  // out: Unit Surface Normal                                 
