@@ -143,6 +143,7 @@ extern "C" {
     ) -> c_int;
     pub fn cs_surface_periodic(surface: *const CsSurface, in_u: *mut c_int, in_v: *mut c_int);
     pub fn cs_surface_kind(surface: *const CsSurface) -> c_int;
+    pub fn cs_surface_analytic(surface: *const CsSurface, frame: *mut f64, sizes: *mut f64) -> c_int;
 
     pub fn cs_edge_bounding_box(edge: *const CsEdge, tight: c_int, bounds: *mut f64) -> c_int;
     pub fn cs_edge_length(edge: *const CsEdge, accuracy: f64, length: *mut f64) -> c_int;

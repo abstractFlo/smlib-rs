@@ -88,6 +88,12 @@ int cs_surface_closest_point(const CsSurface* surface, const double point[3], do
 void cs_surface_periodic(const CsSurface* surface, int* in_u, int* in_v);
 /* 0 other, 1 plane, 2 cylinder, 3 cone, 4 sphere, 5 torus, 6 b-spline, 7 offset, 8 extrusion, 9 revolution */
 int cs_surface_kind(const CsSurface* surface);
+/* The exact shape behind an analytic surface: 0 none, 1 plane, 2 cone or cylinder, 3 sphere, 4 torus,
+   5 another surface of revolution (only its frame, z its axis), 6 an extrusion (only frame's z: its
+   direction).
+   frame: origin, x axis, y axis, z axis. sizes: a cone's radius at the origin's height and the tangent
+   of its half angle, a sphere's radius, a torus's major and minor radius. */
+int cs_surface_analytic(const CsSurface* surface, double frame[12], double sizes[2]);
 
 /* ---- edges and vertices ---- */
 int cs_edge_bounding_box(const CsEdge* edge, int tight, double box[6]);

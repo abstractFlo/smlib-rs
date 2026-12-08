@@ -703,6 +703,63 @@ int cs_surface_kind(const CsSurface* value)
     return 0;
 }
 
+static void putFrame(const SmAxis2Placement& placement, double frame[12])
+{
+    const SmPoint3d& origin = placement.GetOriginRef();
+    const SmVector3d& xAxis = placement.GetXAxisRef();
+    const SmVector3d& yAxis = placement.GetYAxisRef();
+    const SmVector3d zAxis = placement.GetZAxis();
+    const double values[12] = {origin.x, origin.y, origin.z, xAxis.x, xAxis.y, xAxis.z, yAxis.x, yAxis.y, yAxis.z, zAxis.x, zAxis.y, zAxis.z};
+    std::memcpy(frame, values, sizeof(values));
+}
+
+int cs_surface_analytic(const CsSurface* value, double frame[12], double sizes[2])
+{
+    SmSurface* target = asSurface(value);
+    if (const SmPlane* plane = dynamic_cast<const SmPlane*>(target))
+    {
+        putFrame(plane->GetPosition(), frame);
+        sizes[0] = sizes[1] = 0.0;
+        return 1;
+    }
+    if (const SmCone* cone = dynamic_cast<const SmCone*>(target))
+    {
+        putFrame(cone->GetPosition(), frame);
+        sizes[0] = cone->GetRadius(0.0);
+        sizes[1] = cone->GetRadius(1.0) - cone->GetRadius(0.0);
+        return 2;
+    }
+    if (const SmSphere* sphere = dynamic_cast<const SmSphere*>(target))
+    {
+        putFrame(sphere->GetPosition(), frame);
+        sizes[0] = sphere->GetRadius();
+        sizes[1] = 0.0;
+        return 3;
+    }
+    if (const SmTorus* torus = dynamic_cast<const SmTorus*>(target))
+    {
+        putFrame(torus->GetPosition(), frame);
+        sizes[0] = torus->GetMajorRadius();
+        sizes[1] = torus->GetMinorRadius();
+        return 4;
+    }
+    if (const SmSurfOfRevolution* revolution = dynamic_cast<const SmSurfOfRevolution*>(target))
+    {
+        putFrame(revolution->GetPosition(), frame);
+        sizes[0] = sizes[1] = 0.0;
+        return 5;
+    }
+    if (const SmSurfOfExtrusion* extrusion = dynamic_cast<const SmSurfOfExtrusion*>(target))
+    {
+        const SmVector3d direction = extrusion->GetExtrusionVector();
+        const double values[12] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, direction.x, direction.y, direction.z};
+        std::memcpy(frame, values, sizeof(values));
+        sizes[0] = sizes[1] = 0.0;
+        return 6;
+    }
+    return 0;
+}
+
 // ---- edges and vertices ----
 
 int cs_edge_bounding_box(const CsEdge* value, int tight, double box[6])

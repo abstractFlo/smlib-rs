@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: Apache-2.0
+//! How a face's surface is laid out in the plane the mesher triangulates in: a plane, cone or torus
+//! in its own parameters; a sphere seen from a point of it outside the face (stereographically),
+//! which has no poles and no seam, keeps angles, and takes circles on the sphere to circles in the
+//! plane, so that a Delaunay triangulation there is one on the sphere; any other surface in the
+//! parameters SMLib gives it, evaluated by SMLib.
+
+use super::loops::unwrapped;
+use super::{angle_step, trace, Limits};
+use crate::analytic::{combine, cross, dot, length, normalized, subtract, Analytic, Frame};
+use crate::{Face, Point, Surface, Vector};
+use std::f64::consts::PI;
+
+#[derive(Clone, Copy)]
+pub(super) enum Chart<'body> {
+    /// the shape's own parameters
+    Own(Analytic),
+    /// (x, y) / (radius + z) of the sphere's points in a frame at its centre: the frame's z axis
+    /// the middle of the face, the point the sphere is seen from at -z, outside the face
+    Stereographic { frame: Frame, radius: f64 },
+    /// a free-form surface in SMLib's parameters
+    Free(FreeForm<'body>),
+}
+
+/// A free-form surface as the mesher lays it out: SMLib's parameters, u and v swapped where only v
+/// goes round (the mesher winds round u), its domain and periods (0 where it does not go round),
+/// about how long a unit of each parameter is in space across the face, and at most how far, in
+/// angle, its normal turns along a unit of each.
+#[derive(Clone, Copy)]
+pub(super) struct FreeForm<'body> {
+    surface: Surface<'body>,
+    swapped: bool,
+    low: [f64; 2],
+    high: [f64; 2],
+    periods: [f64; 2],
+    lengths: [f64; 2],
+    turning: [f64; 2],
+}
+
+impl std::fmt::Debug for Chart<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Chart::Own(shape) => write!(formatter, "{shape:?}"),
+            Chart::Stereographic { frame, radius } => write!(formatter, "sphere at {:?} of radius {radius}", frame.origin),
+            Chart::Free(free) => write!(formatter, "free-form {:?} over {:?} to {:?}", free.surface.kind(), free.low, free.high),
+        }
+    }
+}
+
+/// Below this share of its length a free-form surface's line counts as shrunk to a point.
+const SHRUNK: f64 = 1e-6;
+
+/// Newton steps that bring a point's parameters onto it, at most
+const NEWTON_STEPS: usize = 12;
+
+impl<'body> FreeForm<'body> {
+    fn new(face: &Face<'body>) -> Option<FreeForm<'body>> {
+        let surface = face.surface();
+        let (low, high) = surface.uv_domain();
+        let (in_u, in_v) = surface.is_periodic();
+        let swapped = in_v && !in_u;
+        let order = |pair: [f64; 2]| if swapped { [pair[1], pair[0]] } else { pair };
+        let periods = order([if in_u { high[0] - low[0] } else { 0.0 }, if in_v { high[1] - low[1] } else { 0.0 }]);
+        let (low, high) = (order(low), order(high));
+        let mut free = FreeForm { surface, swapped, low, high, periods, lengths: [1.0, 1.0], turning: [0.0, 0.0] };
+        // over a grid on the face's part of the domain: the mean length of a unit of u and of v, and
+        // the most its normal turns per unit of each
+        let (face_low, face_high) = face.uv_domain();
+        let (face_low, face_high) = (order(face_low), order(face_high));
+        const ACROSS: usize = 7;
+        let spacing = [0, 1].map(|axis| (face_high[axis] - face_low[axis]) / (ACROSS - 1) as f64);
+        let mut sums = [0.0; 2];
+        let mut normals = Vec::with_capacity(ACROSS * ACROSS);
+        for column in 0..ACROSS {
+            for row in 0..ACROSS {
+                let at = [face_low[0] + column as f64 * spacing[0], face_low[1] + row as f64 * spacing[1]];
+                let (_, along_u, along_v) = free.derivatives(at)?;
+                sums[0] += length(along_u);
+                sums[1] += length(along_v);
+                normals.push(normalized(cross(along_u, along_v)));
+            }
+        }
+        free.lengths = sums.map(|sum| sum / (ACROSS * ACROSS) as f64);
+        let angle = |first: Vector, second: Vector| if length(first) > 0.0 && length(second) > 0.0 { dot(first, second).clamp(-1.0, 1.0).acos() } else { 0.0 };
+        for column in 0..ACROSS {
+            for row in 0..ACROSS {
+                let normal = normals[column * ACROSS + row];
+                if column + 1 < ACROSS && spacing[0] > 0.0 {
+                    free.turning[0] = free.turning[0].max(angle(normal, normals[(column + 1) * ACROSS + row]) / spacing[0]);
+                }
+                if row + 1 < ACROSS && spacing[1] > 0.0 {
+                    free.turning[1] = free.turning[1].max(angle(normal, normals[column * ACROSS + row + 1]) / spacing[1]);
+                }
+            }
+        }
+        if !free.lengths.iter().all(|length| length.is_finite() && *length > 0.0) {
+            return trace("a free-form face without extent in one of its parameters");
+        }
+        // a side that shrinks to a point (a pole: a patch with three corners, a surface turned
+        // round an axis it touches) needs a chart round the pole this mesher does not have yet
+        if (0..2).any(|axis| free.shrinks_to(axis, free.low[axis]) || free.shrinks_to(axis, free.high[axis])) {
+            return trace("a free-form face with a side that shrinks to a point");
+        }
+        Some(free)
+    }
+
+    /// Whether the line where parameter `axis` is `value` shrinks to a point.
+    fn shrinks_to(&self, axis: usize, value: f64) -> bool {
+        let other = 1 - axis;
+        let points: Vec<Point> = (0..4)
+            .map(|quarter| {
+                let mut at = [value; 2];
+                at[other] = self.low[other] + 0.25 * quarter as f64 * (self.high[other] - self.low[other]);
+                self.point(at)
+            })
+            .collect();
+        let reach = self.lengths[other] * (self.high[other] - self.low[other]);
+        let spread = points.iter().map(|point| length(subtract(*point, points[0]))).fold(0.0, f64::max);
+        spread.is_finite() && spread <= SHRUNK * reach
+    }
+
+    /// The parameters SMLib takes for these: inside the domain, by whole periods where it goes round.
+    fn surface_parameters(&self, at: [f64; 2]) -> (f64, f64) {
+        let inside =
+            [0, 1].map(|axis| if self.periods[axis] > 0.0 { self.low[axis] + (at[axis] - self.low[axis]).rem_euclid(self.periods[axis]) } else { at[axis].clamp(self.low[axis], self.high[axis]) });
+        if self.swapped {
+            (inside[1], inside[0])
+        } else {
+            (inside[0], inside[1])
+        }
+    }
+
+    /// (point, d/du, d/dv) in the chart's u and v
+    fn derivatives(&self, at: [f64; 2]) -> Option<(Point, Vector, Vector)> {
+        let (u, v) = self.surface_parameters(at);
+        let (point, along_u, along_v) = self.surface.derivatives(u, v).ok()?;
+        Some(if self.swapped { (point, along_v, along_u) } else { (point, along_u, along_v) })
+    }
+
+    fn point(&self, at: [f64; 2]) -> Point {
+        let (u, v) = self.surface_parameters(at);
+        self.surface.evaluate(u, v).unwrap_or([f64::NAN; 3])
+    }
+
+    /// The parameters one Newton step from `at` toward the surface's point nearest `point`, kept in
+    /// the domain where it does not go round.
+    fn step_toward(&self, point: Point, at: [f64; 2]) -> Option<[f64; 2]> {
+        let (on, along_u, along_v) = self.derivatives(at)?;
+        let off = subtract(on, point);
+        let (uu, uv, vv) = (dot(along_u, along_u), dot(along_u, along_v), dot(along_v, along_v));
+        let determinant = uu * vv - uv * uv;
+        if determinant.abs() <= f64::EPSILON * uu * vv {
+            return None;
+        }
+        let (right_u, right_v) = (-dot(along_u, off), -dot(along_v, off));
+        let step = [(vv * right_u - uv * right_v) / determinant, (uu * right_v - uv * right_u) / determinant];
+        Some([0, 1].map(|axis| if self.periods[axis] > 0.0 { at[axis] + step[axis] } else { (at[axis] + step[axis]).clamp(self.low[axis], self.high[axis]) }))
+    }
+
+    /// The parameters of a point on the surface near `guess`, and how far the point lies from where
+    /// they put it; Newton steps on the distance from `guess`.
+    fn project(&self, point: Point, guess: [f64; 2]) -> Option<([f64; 2], f64)> {
+        let mut at = guess;
+        for _ in 0..NEWTON_STEPS {
+            let next = self.step_toward(point, at)?;
+            let step = [next[0] - at[0], next[1] - at[1]];
+            at = next;
+            if (step[0] * self.lengths[0]).hypot(step[1] * self.lengths[1]) <= 1e-12 * (1.0 + length(point)) {
+                break;
+            }
+        }
+        // a point on a side of the domain (an edge along it) exactly there, so that the loop runs
+        // straight along it and leaves no sliver of a triangle between its points
+        let at = [0, 1].map(|axis| {
+            let (low, high) = (self.low[axis], self.high[axis]);
+            let near = 1e-9 * (high - low);
+            let from_low = if self.periods[axis] > 0.0 { unwrapped(at[axis], low, self.periods[axis]) } else { at[axis] };
+            if (from_low - low).abs() <= near {
+                at[axis] - from_low + low
+            } else if self.periods[axis] == 0.0 && (at[axis] - high).abs() <= near {
+                high
+            } else {
+                at[axis]
+            }
+        });
+        let off = length(subtract(self.point(at), point));
+        Some((at, off))
+    }
+
+    /// The parameters of a point anywhere on the surface: SMLib's closest point, or the nearest of a
+    /// grid, brought onto it by Newton steps.
+    fn locate(&self, point: Point) -> Option<([f64; 2], f64)> {
+        let guess = match self.surface.closest_point(point).ok().and_then(|(_, uv, _)| uv) {
+            Some(uv) if self.swapped => [uv[1], uv[0]],
+            Some(uv) => uv,
+            None => {
+                const ACROSS: usize = 9;
+                let mut nearest = (f64::INFINITY, self.low);
+                for column in 0..=ACROSS {
+                    for row in 0..=ACROSS {
+                        let at = [0, 1].map(|axis| self.low[axis] + (self.high[axis] - self.low[axis]) * [column, row][axis] as f64 / ACROSS as f64);
+                        let distance = length(subtract(self.point(at), point));
+                        if distance < nearest.0 {
+                            nearest = (distance, at);
+                        }
+                    }
+                }
+                nearest.1
+            }
+        };
+        self.project(point, guess)
+    }
+}
+
+impl<'body> Chart<'body> {
+    /// The chart for a face, or None where none covers the face (a whole sphere).
+    pub(super) fn for_face(face: &Face<'body>, limits: &Limits) -> Option<Chart<'body>> {
+        let Some(shape) = face.surface().analytic() else {
+            return FreeForm::new(face).map(Chart::Free);
+        };
+        let Analytic::Sphere { frame, radius } = shape else {
+            return Some(Chart::Own(shape));
+        };
+        let mut around = Vec::new();
+        for edge in face.edges() {
+            let (first, last) = edge.parameter_range().ok()?;
+            for step in 0..=4 {
+                around.push(normalized(subtract(edge.point_at(first + (last - first) * step as f64 / 4.0).ok()?, frame.origin)));
+            }
+        }
+        // the point to see the sphere from: as far from the face's edges as one of a few
+        // directions comes, and off the face
+        let mean = normalized(around.iter().fold([0.0; 3], |sum, direction| [sum[0] + direction[0], sum[1] + direction[1], sum[2] + direction[2]]));
+        let (x, y, z) = (frame.x, frame.y, frame.z);
+        let mut eyes: Vec<(f64, Vector)> = [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 0.0, -1.0],
+            [0.0, 1.0, 1.0],
+            [0.0, 1.0, -1.0],
+            [1.0, 1.0, 1.0],
+            [1.0, 1.0, -1.0],
+            [1.0, -1.0, 1.0],
+            [-1.0, 1.0, 1.0],
+        ]
+        .iter()
+        .map(|weights| normalized(combine([0.0; 3], &[(weights[0], x), (weights[1], y), (weights[2], z)])))
+        .chain([mean])
+        .filter(|direction| length(*direction) > 0.0)
+        .flat_map(|direction| [direction, direction.map(|coordinate| -coordinate)])
+        // the nearest an edge comes to it, as the cosine of the angle between them
+        .map(|eye| (around.iter().map(|&direction| dot(direction, eye)).fold(-1.0, f64::max), eye))
+        .collect();
+        eyes.sort_by(|first, second| first.0.total_cmp(&second.0));
+        let on_face = (1e-3 * limits.chord).max(1e-9);
+        for (_, eye) in eyes {
+            if face.closest_point(combine(frame.origin, &[(radius, eye)])).ok()?.1 > on_face {
+                let middle = eye.map(|coordinate| -coordinate);
+                let helper = if middle[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+                let chart_x = normalized(cross(helper, middle));
+                return Some(Chart::Stereographic { frame: Frame { origin: frame.origin, x: chart_x, y: cross(middle, chart_x), z: middle }, radius });
+            }
+        }
+        trace("a sphere's face covers every point it could be seen from")
+    }
+
+    /// How far u and v run before they come round again: 0 where they do not.
+    pub(super) fn periods(&self) -> [f64; 2] {
+        match self {
+            Chart::Own(shape) => {
+                let periodic = shape.periodic();
+                [periodic.0, periodic.1].map(|periodic| if periodic { 2.0 * PI } else { 0.0 })
+            }
+            Chart::Stereographic { .. } => [0.0; 2],
+            Chart::Free(free) => free.periods,
+        }
+    }
+
+    /// Whether the normal is the one of the parameters' own turn (u across v): a triangle whose
+    /// corners go round the other way in them lies folded over on the surface.
+    pub(super) fn normal_follows_parameters(&self) -> bool {
+        matches!(self, Chart::Free(_))
+    }
+
+    pub(super) fn is_flat(&self) -> bool {
+        matches!(self, Chart::Own(Analytic::Plane(_)))
+    }
+
+    pub(super) fn point(&self, u: f64, v: f64) -> Point {
+        match self {
+            Chart::Own(shape) => shape.point(u, v),
+            Chart::Stereographic { frame, radius } => {
+                let squared = u * u + v * v;
+                let scale = radius / (1.0 + squared);
+                combine(frame.origin, &[(2.0 * u * scale, frame.x), (2.0 * v * scale, frame.y), ((1.0 - squared) * scale, frame.z)])
+            }
+            Chart::Free(free) => free.point([u, v]),
+        }
+    }
+
+    /// The shape's unit normal: a sphere's pointing away from its centre.
+    pub(super) fn normal(&self, u: f64, v: f64) -> Vector {
+        match self {
+            Chart::Own(shape) => shape.normal(u, v),
+            Chart::Stereographic { frame, .. } => normalized(subtract(self.point(u, v), frame.origin)),
+            Chart::Free(free) => free.derivatives([u, v]).map_or([f64::NAN; 3], |(_, along_u, along_v)| normalized(cross(along_u, along_v))),
+        }
+    }
+
+    /// The parameters of a point on an analytic shape; None for a free-form one, whose points are
+    /// found from a neighbour's (`loop_parameters`).
+    pub(super) fn parameters(&self, point: Point) -> Option<[f64; 2]> {
+        match self {
+            Chart::Own(shape) => Some(shape.parameters(point)),
+            Chart::Stereographic { frame, .. } => {
+                let offset = subtract(point, frame.origin);
+                let [along_x, along_y, along_z] = [dot(offset, frame.x), dot(offset, frame.y), dot(offset, frame.z)];
+                let below = length(offset) + along_z;
+                (below > 0.0).then(|| [along_x / below, along_y / below])
+            }
+            Chart::Free(_) => None,
+        }
+    }
+
+    /// How far `linear`, a point of a triangle at `at` in the chart, lies from the surface: from the
+    /// shape where it is analytic; where it is free-form, from the surface's point one Newton step
+    /// on from `at` toward it (the point at `at` itself lies off to the side where the
+    /// parametrization is uneven).
+    pub(super) fn deviation(&self, at: [f64; 2], linear: Point) -> f64 {
+        match self {
+            Chart::Own(shape) => shape.distance(linear),
+            Chart::Stereographic { frame, radius } => (length(subtract(linear, frame.origin)) - radius).abs(),
+            Chart::Free(free) => free.step_toward(linear, at).map_or(f64::INFINITY, |closer| length(subtract(free.point(closer), linear))),
+        }
+    }
+
+    /// A loop's points in the chart, each with whether it is a pole there, or None where one lies
+    /// off the surface by more than half the chord.
+    pub(super) fn loop_parameters(&self, globals: &[u32], points: &[Point], limits: &Limits) -> Option<Vec<([f64; 2], bool)>> {
+        let mut laid_out = Vec::with_capacity(globals.len());
+        if let Chart::Free(free) = self {
+            // each point from the one before it, along the loop
+            let mut previous: Option<[f64; 2]> = None;
+            for &global in globals {
+                let point = points[global as usize];
+                let (at, off) = match previous {
+                    Some(guess) => free.project(point, guess).filter(|&(_, off)| off <= 0.5 * limits.chord).or_else(|| free.locate(point))?,
+                    None => free.locate(point)?,
+                };
+                if off > 0.5 * limits.chord {
+                    return trace(&format!("a point of a free-form face's loop lies {off} off it"));
+                }
+                let (_, along_u, along_v) = free.derivatives(at)?;
+                if length(cross(along_u, along_v)) <= 1e-12 * free.lengths[0] * free.lengths[1] {
+                    return trace("a free-form face's loop touches a point where its parameters degenerate");
+                }
+                laid_out.push((at, false));
+                previous = Some(at);
+            }
+            return Some(laid_out);
+        }
+        // a point this close to the axis is a pole (or an apex): its angle about the axis means nothing
+        let pole_margin = (1e-3 * limits.chord).max(1e-9);
+        for &global in globals {
+            let point = points[global as usize];
+            let at = self.parameters(point)?;
+            if self.deviation(at, point) > 0.5 * limits.chord || !(at[0].is_finite() && at[1].is_finite()) {
+                return None;
+            }
+            let pole = match self {
+                Chart::Own(shape) => shape.degenerates_at(at[1], pole_margin),
+                _ => false,
+            };
+            laid_out.push((at, pole));
+        }
+        Some(laid_out)
+    }
+
+    /// The chart's parameters of the face's point at SMLib's `uv`: its own where they are SMLib's.
+    pub(super) fn parameters_of_surface_uv(&self, point: Point, uv: [f64; 2]) -> Option<[f64; 2]> {
+        match self {
+            Chart::Free(free) if free.swapped => Some([uv[1], uv[0]]),
+            Chart::Free(_) => Some(uv),
+            _ => self.parameters(point),
+        }
+    }
+
+    /// How long a unit of u and of v is in space, about, where the chart fixes it (free-form).
+    pub(super) fn lengths(&self) -> Option<[f64; 2]> {
+        match self {
+            Chart::Free(free) => Some(free.lengths),
+            _ => None,
+        }
+    }
+
+    /// The largest steps the mesh may take in u and in v for v between `low` and `high`: None along
+    /// a straight direction; on a sphere the angle about its centre.
+    pub(super) fn steps(&self, limits: &Limits, low: f64, high: f64) -> [Option<f64>; 2] {
+        match self {
+            Chart::Own(shape) => shape.bending(low, high).map(|radius| radius.map(|radius| angle_step(radius, limits))),
+            Chart::Stereographic { radius, .. } => [Some(angle_step(*radius, limits)); 2],
+            // a step as long as the chord and the angle allow on a circle that turns as the surface
+            // turns most; None where it does not turn
+            Chart::Free(free) => [0, 1].map(|axis| {
+                let turning = free.turning[axis];
+                (turning > 1e-9).then(|| angle_step(free.lengths[axis] / turning, limits) / turning)
+            }),
+        }
+    }
+
+    /// Whether `start` and `end`, along an edge of the face, lie further apart than its mesh steps.
+    pub(super) fn too_far_apart(&self, start: Point, end: Point, steps: [Option<f64>; 2], chord: f64) -> bool {
+        match self {
+            Chart::Own(shape) => {
+                let (from, to) = (shape.parameters(start), shape.parameters(end));
+                // the angle about the axis says nothing next to it
+                let near_axis = shape.degenerates_at(from[1], chord) || shape.degenerates_at(to[1], chord);
+                let periodic = shape.periodic();
+                let gap = |axis: usize, periodic: bool| (unwrapped(to[axis], from[axis], if periodic { 2.0 * PI } else { 0.0 }) - from[axis]).abs();
+                let gaps = [if near_axis { 0.0 } else { gap(0, periodic.0) }, gap(1, periodic.1)];
+                gaps.iter().zip(steps).any(|(gap, step)| step.is_some_and(|step| *gap > step * 1.000_001))
+            }
+            Chart::Stereographic { frame, .. } => {
+                let angle = dot(normalized(subtract(start, frame.origin)), normalized(subtract(end, frame.origin))).clamp(-1.0, 1.0).acos();
+                steps[0].is_some_and(|step| angle > step * 1.000_001)
+            }
+            Chart::Free(_) => false,
+        }
+    }
+
+    /// Points in the chart a step apart on the sphere, in rings round its middle out to `reach`
+    /// (in the chart), each with the room it leaves round it in the chart; None for other charts.
+    pub(super) fn sphere_seeds(&self, step: f64, reach: f64) -> Option<Vec<([f64; 2], f64)>> {
+        let Chart::Stereographic { .. } = self else {
+            return None;
+        };
+        let widest = 2.0 * reach.atan();
+        let mut seeds = vec![([0.0, 0.0], 0.5 * step)];
+        let rings = (widest / step).ceil() as usize;
+        for ring in 1..rings {
+            let angle = ring as f64 * widest / rings as f64;
+            let distance = (0.5 * angle).tan();
+            // a step on the sphere is this long in the chart here
+            let room = 0.5 * step * (1.0 + distance * distance);
+            let count = ((2.0 * PI * angle.sin() / step).ceil() as usize).max(3);
+            for index in 0..count {
+                let (sine, cosine) = (2.0 * PI * (index as f64 + 0.5 * (ring % 2) as f64) / count as f64).sin_cos();
+                seeds.push(([distance * cosine, distance * sine], room));
+            }
+        }
+        Some(seeds)
+    }
+}

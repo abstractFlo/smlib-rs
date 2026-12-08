@@ -11,6 +11,8 @@ categories = ["api-bindings", "graphics", "mathematics"]
 
 [dependencies]
 smlib-sys = { path = "../smlib-sys", version = "0.1.19" }
+# the constrained Delaunay triangulation of the mesher (src/mesher/)
+spade = { version = "2.15", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 serde_json = "1"

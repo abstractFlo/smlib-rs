@@ -8,6 +8,27 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Added
+
+- `Brep::tessellate` meshes bodies with a mesher of the crate's own, to the same chord and angles
+  as SMLib's tessellator: the mesh stays closed and wound outward. Each edge is sampled once for
+  both of its faces; each face is triangulated in its own parameters (a sphere seen
+  stereographically from a point off the face, a free-form face in parameters scaled to its
+  lengths) and refined where it strays from the exact surface or turns past the angle. Planes,
+  cones, cylinders, spheres and tori are meshed this way, and so are free-form faces (B-splines,
+  surfaces of revolution and of extrusion). A body goes to SMLib, with the same result as before,
+  when it holds a whole sphere, a free-form face with a side that shrinks to a point, or one whose
+  mesh would fold over, and when the mesh is asked for with `max_edge` or `max_aspect` (textures).
+  Measured on one machine (median of 10 runs, SMLib → own), for a mesh export (chord 0.015 % of
+  the diagonal, 3°): an enclosure of 83 faces 1793 → 321 ms, a torus 258 → 31 ms, a box rounded
+  on every edge 199 → 6.9 ms, a profile turned from a spline 253 → 74 ms; for the view (0.08 %,
+  15°): the enclosure 262 → 21 ms, the turned profile 39 → 9.5 ms. A body that goes to SMLib costs
+  no more than before.
+  `Brep::tessellate_by_mesher` and `Brep::tessellate_by_kernel` choose one of the two.
+- `Surface::analytic` tells the exact plane, cone or cylinder, sphere or torus behind a surface
+  (`Analytic`, placed by a `Frame`), also where SMLib keeps it as a general surface of revolution
+  (rounds) or of extrusion (the sides of a swept sketch).
+
 ## [0.1.19] - 2026-12-07
 
 Based on NVIDIA usd-brep 1.0.2.
