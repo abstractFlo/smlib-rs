@@ -29,6 +29,21 @@ NVIDIA's its SMLib is based on.
   (`Analytic`, placed by a `Frame`), also where SMLib keeps it as a general surface of revolution
   (rounds) or of extrusion (the sides of a swept sketch).
 
+### Changed
+
+- A union of closed solids whose boxes lie apart (the copies of a pattern, a part beside another)
+  is no boolean any more: one body takes copies of the others' faces, with the same result. Both
+  `boolean_union` and `merge_breps` with `BooleanOp::Union` take this way. Measured in cadler
+  (median of 3 cold runs, before → after): a plate with 600 holes, its pattern of pins 3962 →
+  373 ms and the whole model 6530 → 2915 ms; a heatsink's 196 pins 593 → 126 ms; a housing's
+  patterns 77 → 31 ms.
+- Rounds, chamfers and booleans take less time, with the same results: a point is found outside a
+  face's loop at once where it lies beyond the box of every trim curve of the loop and away from
+  each of its edges, and a ray fired to tell inside from outside works out the body's box only
+  where two hits come close enough to need it. Measured in cadler (median of 3 cold runs): a knob
+  with 48 rounded edges 6611 → 6247 ms (its rounds 5861 → 5515), a heatsink's rounds 900 →
+  624 ms, an organizer's chamfers 616 → 530 ms, the 600 holes' pattern 4448 → 3743 ms.
+
 ## [0.1.19] - 2026-12-07
 
 Based on NVIDIA usd-brep 1.0.2.

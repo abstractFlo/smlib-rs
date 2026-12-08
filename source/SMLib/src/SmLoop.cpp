@@ -20,6 +20,7 @@
 
 #ifndef __SMEDGEUSE_H__
 #include <SmEdgeuse.h>
+#include <SmBSplineCurve.h>
 #endif
 
 #ifndef __SMVERTEX_H__
@@ -493,6 +494,57 @@ static ULONG sm_CalcQuadNum( const SmPoint3d &crOrigin, const SmPoint3d &crTestP
 } // end sm_CalcQuadNum
 
 /*******************************************************************//**
+PURPOSE: Tell whether a point is clear of a whole loop: farther than its
+         tolerance from every edge in 3d, and outside the uv box of every
+         edgeuse's trim curve on one and the same side.
+
+NOTES: A point clear of the loop lies on one side of every sample the
+       winding march in ContainsUVPoint() would take, so all of them fall
+       in two neighbouring quadrants and their winding number is 0: the
+       point is outside, and no edge has it on its boundary.  Only B-spline
+       trim curves are judged, whose control polygon bounds them; any other
+       curve, or a box that cannot be worked out, answers FALSE.
+***********************************************************************/
+static SmBoolean sm_PointClearOfLoop
+ (const SmTArray<SmEdgeuse*> & crEUs,      // in : the loop's edgeuses
+  const SmPoint3d            & crUVPoint,  // in : point to classify, in uv
+  const SmPoint3d            & crPoint3d,  // in : the same point on the surface
+  double                       dTolUV)     // in : uv tolerance at the point
+{
+  double dMargin = 2.0 * dTolUV ;
+  SmBoolean bLeftOfAll = TRUE, bRightOfAll = TRUE, bBelowAll = TRUE, bAboveAll = TRUE ;
+  for ( ULONG idx = 0; idx < crEUs.GetSize(); idx++ )
+    {
+      SmEdgeuse *pEU   = crEUs[ idx ];
+      SmEdge    *pEdge = pEU->GetEdge();
+      SmCurve   *pUVCurve = NULL;
+      if ( pEdge == NULL || pEU->GetOrCreateUVTrimCurve( pUVCurve ) != SM_SUCCESS || pUVCurve == NULL )
+        { return FALSE; }
+      if ( SM_CAST_NONNULL_PTR( SmBSplineCurve, pUVCurve ) == NULL )
+        { return FALSE; }
+
+      SmExtent3d sUVBox;
+      if ( pUVCurve->CalculateBoundingBox( pEdge->GetInterval(), &sUVBox ) != SM_SUCCESS || sUVBox.IsInit() || !sUVBox.IsBounded() )
+        { return FALSE; }
+      bLeftOfAll  = bLeftOfAll  && crUVPoint.x < sUVBox.GetMin(0) - dMargin;
+      bRightOfAll = bRightOfAll && crUVPoint.x > sUVBox.GetMax(0) + dMargin;
+      bBelowAll   = bBelowAll   && crUVPoint.y < sUVBox.GetMin(1) - dMargin;
+      bAboveAll   = bAboveAll   && crUVPoint.y > sUVBox.GetMax(1) + dMargin;
+      if ( !( bLeftOfAll || bRightOfAll || bBelowAll || bAboveAll ) )
+        { return FALSE; }
+
+      SmExtent3d sEdgeBox;
+      if ( pEdge->CalculateBoundingBox( &sEdgeBox ) != SM_SUCCESS || sEdgeBox.IsInit() || !sEdgeBox.IsBounded() )
+        { return FALSE; }
+      SmZoneTol3d sEdgeZoneTol3d = SmTol::GetZoneTol3d( pEdge );
+      if ( sEdgeBox.ContainsPoint3d( crPoint3d, 2.0 * sEdgeZoneTol3d.val ) )
+        { return FALSE; }
+    }
+  return TRUE;
+
+} // end sm_PointClearOfLoop
+
+/*******************************************************************//**
 PURPOSE: Determine whether this loop contains a given uv point.
 
 RETURNS: oneof SM_POC_INSIDE, SM_POC_OUTSIDE, SM_POC_ON_BOUNDARY when successful
@@ -680,6 +732,10 @@ SmBoolean bDebugMe = FALSE ;
   // check input:
   if ( dTolUV < SM_EFF_ZERO*100 )
     { dTolUV = SM_EFF_ZERO*100; }
+
+  // A point clear of the whole loop is outside, with no march along its edges.
+  if ( sm_PointClearOfLoop( apEUs, crUVPoint, sPoint3d, dTolUV ) )
+    { return SM_POC_OUTSIDE; }
 
   // Locals:
   int   iAccum       = 0;  // This is the main result: 0, 4 or -4 when done.

@@ -25671,17 +25671,9 @@ SmStatus SmBrep::RayFire
    double                * pOptAnswerLimit)   // in : max distance searched for intersections, NULL to ignore
  const
 {
-  // get Brep BoundingBox and BoundingSphere
-  SmExtent3d sBBox;
-  SER(CalculateBoundingBox(sBBox));
-  SmPoint3d sSphCenter;
-  double dSphRadius;
-  sBBox.ComputeSphereBound(sSphCenter,dSphRadius);
-
   // let sVecs[0] = unit ray direction
-  SmPoint3d sRayEnd = crRayStartPoint + (2.0 * dSphRadius) * crRayVector;
   SmVector3d sVecs[2];
-  sVecs[0] = sRayEnd - crRayStartPoint;
+  sVecs[0] = crRayVector;
   SER(sVecs[0].Unitize());
 
   // cast ray through Brep
@@ -25705,8 +25697,7 @@ SmBoolean bDebugMe = FALSE;
       smgfx_Erase();
       smgfx_SetLook(1,2, 0,0,1); Draw(TRUE) ; sm_GraphicsLoop() ;
       smgfx_SetLook(4,6, 1,0,0); crRayStartPoint.Draw(); sm_GraphicsLoop() ;
-      smgfx_SetLook(4,6, 0,1,0); sRayEnd.Draw(); sm_GraphicsLoop() ;
-      smgfx_SetLook(1,2, 1,0,1); ((2.0 * dSphRadius) * crRayVector).Draw(&crRayStartPoint); sm_GraphicsLoop() ;
+      smgfx_SetLook(1,2, 1,0,1); sVecs[0].Draw(&crRayStartPoint); sm_GraphicsLoop() ;
       smgfx_SetLook(3,4, 1,0,0); sSolutions.Draw() ; sm_GraphicsLoop() ;
       sm_GraphicsLoop();
     }
@@ -25724,13 +25715,51 @@ SmBoolean bDebugMe = FALSE;
     }
   else // ray intersections were found
     {
+      // Two hits count as the same thing within SM_EFF_ZERO_SQRT * 100 * (1 + radius of the
+      // Brep's bounding sphere). Working out the Brep's box costs a box of every vertex, edge and
+      // face (a quarter of a boolean on a plate with 600 holes, once per ray), so it is worked
+      // out only for a pair of hits that radius decides: hits closer than the window at radius 0
+      // are the same whatever the radius, and hits further apart than the window at a radius at
+      // least as large as the Brep's (around the box of the Brep's spatial trees, which holds
+      // every vertex, edge and face of it) are not.
+      const double dWindowPerSize = SM_EFF_ZERO_SQRT * 100.0;
+      double dSphRadius = -1.0; // not worked out yet
+      double dMostRadius = SM_BIG_DOUBLE;
+      SmBrepCache *pBrepCache = (SmBrepCache*)SmCacheMgr::GetObjectCache(SM_OC_BREP, this);
+      if (pBrepCache && pBrepCache->GetVertexTree() && pBrepCache->GetCurveTree() && pBrepCache->GetSurfaceTree())
+        {
+          SmExtent3d sTreeBox = pBrepCache->GetVertexTree()->GetTopNode()->GetBoundingBox();
+          sTreeBox.Union(pBrepCache->GetCurveTree()->GetTopNode()->GetBoundingBox(), sTreeBox);
+          sTreeBox.Union(pBrepCache->GetSurfaceTree()->GetTopNode()->GetBoundingBox(), sTreeBox);
+          SmPoint3d sTreeCenter;
+          double dTreeRadius;
+          sTreeBox.ComputeSphereBound(sTreeCenter, dTreeRadius);
+          dMostRadius = 1.01 * dTreeRadius + 1.0;
+        }
+
       // check all solutions to find closest one with lowest dimensional object
       SmSolution sBestSol = sSolutions[0];
       for (ULONG ii=1; ii<sSolutions.GetSize(); ii++)
         {
           SmSolution & rThisSol = sSolutions[ii];
-          double dScaledZero = SM_EFF_ZERO_SQRT * 100.0 * (1.0 + dSphRadius);
-          if(rThisSol.m_vStart.m_dSolutionValue - sBestSol.m_vStart.m_dSolutionValue < dScaledZero )
+          double dApart = rThisSol.m_vStart.m_dSolutionValue - sBestSol.m_vStart.m_dSolutionValue;
+          SmBoolean bSameThing;
+          if (dApart < dWindowPerSize)
+            { bSameThing = TRUE; }
+          else if (dApart >= dWindowPerSize * (1.0 + dMostRadius))
+            { bSameThing = FALSE; }
+          else
+            {
+              if (dSphRadius < 0.0)
+                {
+                  SmExtent3d sBBox;
+                  SER(CalculateBoundingBox(sBBox));
+                  SmPoint3d sSphCenter;
+                  sBBox.ComputeSphereBound(sSphCenter, dSphRadius);
+                }
+              bSameThing = dApart < dWindowPerSize * (1.0 + dSphRadius);
+            }
+          if( bSameThing )
             {
               // Hit the same thing take the lowest dimensional element
               // -- it is the one with the lowest number of variables

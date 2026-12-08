@@ -1333,6 +1333,72 @@ SmBoolean bDebugMe=FALSE;
 } // end SmMerge::BooleanPostProcess
 
 /*******************************************************************//**
+PURPOSE: Union of closed solids that lie apart: copy them into one Brep.
+
+NOTES: Solids whose bounding boxes are apart neither touch nor hold one
+       another, so their union is all of them side by side.  MergeBrep()
+       copies each one's regions, shells and faces into the last without
+       any intersection, which a boolean of them would only confirm.
+
+RETURNS: SM_SUCCESS with rpResult set when every Brep is a manifold solid
+         with material and every pair of boxes is apart; then rBreps is consumed.
+         SM_ERR_INVALID_INPUT, with rBreps untouched, when they are not.
+***********************************************************************/
+SmStatus SmMerge::UniteSolidsApart
+  (SmTArray<SmBrep*> & rBreps,      // i/o: two or more unique Breps; consumed on success
+   SmBrep           *& rpResult)    // out: the united Brep; NULL when not done
+{
+  rpResult = NULL;
+  const ULONG lCount = rBreps.GetSize();
+  SmTArray<SmExtent3d> sBoxes;
+  for (ULONG ii = 0; ii < lCount; ii++)
+    {
+      SmBrep *pBrep = rBreps[ii];
+      if (!pBrep->IsManifoldSolid())
+        { return SM_ERR_INVALID_INPUT; }
+      SmTArray<SmRegion*> sRegions;
+      pBrep->GetRegions(sRegions);
+      SmBoolean bHasMaterial = FALSE;
+      for (ULONG kk = 0; kk < sRegions.GetSize(); kk++)
+        {
+          if (!sRegions[kk]->IsVoid())
+            { bHasMaterial = TRUE; }
+        }
+      if (!bHasMaterial)
+        { return SM_ERR_INVALID_INPUT; }
+      SmExtent3d sBox;
+      if (pBrep->CalculateBoundingBox(sBox) != SM_SUCCESS || sBox.IsInit() || !sBox.IsBounded())
+        { return SM_ERR_INVALID_INPUT; }
+      for (ULONG jj = 0; jj < ii; jj++)
+        {
+          if (!sBox.AreDisjoint(sBoxes[jj], 10.0 * SM_ZONE_TOL_3D))
+            { return SM_ERR_INVALID_INPUT; }
+        }
+      sBoxes.Add(sBox);
+    }
+
+  // the same order as the boolean tree of merge_breps: the last Brep first
+  SmBrep *pResult = rBreps.GetLast();
+  for (ULONG ii = lCount - 1; ii-- > 0; )
+    {
+      if (rBreps[ii]->GetContext() != pResult->GetContext())
+        { return SM_ERR_INVALID_INPUT; }
+    }
+  for (ULONG ii = lCount - 1; ii-- > 0; )
+    {
+      SER(pResult->MergeBrep(*rBreps[ii], NULL, NULL, FALSE));
+    }
+  for (ULONG ii = 0; ii + 1 < lCount; ii++)
+    {
+      delete rBreps[ii];
+    }
+  rBreps.ReSet();
+  rpResult = pResult;
+  return SM_SUCCESS;
+
+} // end SmMerge::UniteSolidsApart
+
+/*******************************************************************//**
 PURPOSE: repeatedly apply binary merge operator to a list of Breps
                   until one final Brep is made as:
                                 MergeOp
@@ -1384,6 +1450,13 @@ SmStatus SmMerge::merge_breps
               SER(SM_ERR_INVALID_INPUT);
             }
         }
+    }
+
+  // closed solids apart from one another unite without a boolean
+  if (lOperation == 0 && pOptMergeOptions == NULL)
+    {
+      if (UniteSolidsApart(rBreps, rpResult) == SM_SUCCESS)
+        { return SM_SUCCESS; }
     }
 
   // locals

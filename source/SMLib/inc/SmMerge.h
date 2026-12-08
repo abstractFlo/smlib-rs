@@ -373,6 +373,15 @@ public:
     SmBoolean bIgnoreProblems  = TRUE
   );
 
+  // union of closed solids whose boxes lie apart, without a boolean: the
+  //  last Brep gets copies of the others; SM_ERR_INVALID_INPUT, with
+  //  rBreps untouched, when they are not all such solids
+  static SmStatus UniteSolidsApart
+  (
+    SmTArray <SmBrep *> & rBreps,                      // i/o: Two or more unique, non-NULL Breps; consumed on success
+    SmBrep             *& rpResult                     // out: the last Brep with the others in it; NULL when not done
+  );
+
   // convenience routine: repeatedly apply the same binary merge 
   //  operator to a list of Breps until one final Brep is made.
   static SmStatus merge_breps

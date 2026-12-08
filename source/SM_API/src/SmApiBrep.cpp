@@ -270,6 +270,16 @@ SmApiStatus SmApiBooleanUnion
 {
     SER( SmApiValidateBooleanOperands( pBrep1, pBrep2, SM_BO_UNION, rpResult ) );
 
+    // closed solids apart from each other unite without a boolean: pBrep1
+    // takes a copy of pBrep2, which is deleted, as the boolean would
+    {
+      SmTArray<SmBrep*> sApart;
+      sApart.Add( pBrep2 );
+      sApart.Add( pBrep1 );
+      if( SmMerge::UniteSolidsApart( sApart, rpResult ) == SM_SUCCESS )
+        { return SM_SUCCESS; }
+    }
+
 #if SM_DEBUG_CODE
   SmBoolean bDebugMe = FALSE;
   if(bDebugMe)

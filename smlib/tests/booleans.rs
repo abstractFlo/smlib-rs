@@ -81,3 +81,30 @@ fn union_filling_a_cavity() {
     }
     thread::bury();
 }
+
+/// Solids whose boxes lie apart unite without a boolean into one body that holds each of them
+/// whole, by two and by a list, a hollow one with its cavity; solids that touch still go through
+/// the boolean and become one.
+#[test]
+fn union_of_solids_apart() {
+    thread::start();
+    let pair = boolean_union(cube([0.0; 3], 10.0), cube([20.0, 0.0, 0.0], 10.0)).unwrap();
+    assert!(pair.is_manifold_solid());
+    assert_eq!((pair.material_census().unwrap(), pair.face_count()), ((2, 0), 12));
+    assert!((volume(&pair) - 2000.0).abs() < 1e-6 * 2000.0, "pair volume {}", volume(&pair));
+
+    let row: Vec<Brep> = (0..5).map(|index| cube([15.0 * index as f64, 0.0, 0.0], 10.0)).collect();
+    let row = merge_breps(row, BooleanOp::Union).map_err(|(error, _)| error).unwrap();
+    assert!(row.is_manifold_solid());
+    assert_eq!((row.material_census().unwrap(), row.face_count()), ((5, 0), 30));
+    assert!((volume(&row) - 5000.0).abs() < 1e-6 * 5000.0, "row volume {}", volume(&row));
+
+    let hollow = boolean_union(hollow_box(), cube([20.0, 0.0, 0.0], 10.0)).unwrap();
+    assert_eq!(hollow.material_census().unwrap(), (2, 1));
+    assert!((volume(&hollow) - 1784.0).abs() < 1e-6 * 1784.0, "hollow volume {}", volume(&hollow));
+
+    let touching = boolean_union(cube([0.0; 3], 10.0), cube([10.0, 0.0, 0.0], 10.0)).unwrap();
+    assert_eq!(touching.material_census().unwrap(), (1, 0));
+    assert!((volume(&touching) - 2000.0).abs() < 1e-6 * 2000.0, "touching volume {}", volume(&touching));
+    thread::bury();
+}
