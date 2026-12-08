@@ -53,6 +53,12 @@ NVIDIA's its SMLib is based on.
 - Rounds take less time where faces have many trim curves, with the same results: whether a curve
   is straight is worked out once per curve and kept until the curve changes. Measured in cadler
   (median of 3 cold runs): a knob's 48 rounds 5576 → 4953 ms.
+- `Brep::shell` takes less time where planar faces meet, with the same results: a plane extended to
+  find where it meets its neighbours stays a plane, so two of them meet in a line worked out at
+  once instead of a curve traced step by step. Measured on one machine (median of 21 runs, before →
+  after): a box 80 × 50 × 30 hollowed to a 2 mm wall 5.2 → 1.6 ms, the box with its upright edges
+  rounded 54 → 38–46 ms, a plate with a boss 21 → 17 ms, a cylinder 19.4 → 17.6 ms; a box rounded
+  on every edge stays at about 96 ms. In cadler the hollowed box's run 6.5 → 3.0 ms.
 
 ## [0.1.19] - 2026-12-07
 

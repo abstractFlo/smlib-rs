@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmOffsetExecutive.cpp 
@@ -2266,6 +2267,33 @@ SmStatus SmOffsetExecutive::GetCreateExtendedSurface
   // locals
   SmSurface  * pOrigSurf = pBase;
   SmExtent2d   sExtDomain;
+
+  // a plane extended is the same plane over a larger domain, with the same parameterization: kept
+  // a plane, its intersections with planes, cones and spheres are the closed-form ones instead of
+  // the marched ones of a B-spline surface
+  if (pOrigSurf->GetType() == SmPlane_TYPE)
+    {
+      const SmPlane * pPlane  = (const SmPlane *)pOrigSurf;
+      SmExtent2d      sDomain = pPlane->GetSTEPUVDomain();
+      SmVector2d      sScale  = pPlane->GetUVScale();
+      SmPoint2d       sSize   = sDomain.GetSize();
+      if (   sSize.x < SM_INFINITE_PARAMETER && sSize.y < SM_INFINITE_PARAMETER
+          && smos_Fabs(sScale.x) > SM_EFF_ZERO && smos_Fabs(sScale.y) > SM_EFF_ZERO)
+        {
+          double    dExtension = smos_Fabs(dDistanceToExtend);
+          SmPoint2d sGrow(dExtension / smos_Fabs(sScale.x), dExtension / smos_Fabs(sScale.y));
+          SmPoint2d sNewMin = sDomain.GetMin() - sGrow;
+          SmPoint2d sNewMax = sDomain.GetMax() + sGrow;
+          SmPlane * pExtendedPlane = NULL;
+          SER(pPlane->Copy(m_crContext, pExtendedPlane));
+          NER(pExtendedPlane);
+          SER(pExtendedPlane->AdjustSTEPUVDomain(SmExtent2d(sNewMin, sNewMax)));
+          rUVDomainOfOffset = pExtendedPlane->GetNaturalUVDomain();
+          rpExtSurface      = pExtendedPlane;
+          m_vSurfExtSurf.Insert(pBase, rpExtSurface);
+          return SM_SUCCESS;
+        }
+    }
 
   // when OriginalSurf is a BSplineSurface
   if (pOrigSurf != NULL)
