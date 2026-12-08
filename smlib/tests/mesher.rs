@@ -205,10 +205,17 @@ fn leaves_other_bodies_to_smlib() {
     // triangles bounded in length, as textures ask for them
     let cylinder = create_cylinder([0.0, 0.0, 0.0], 10.0, 30.0).unwrap();
     assert!(cylinder.tessellate_by_mesher(&Tessellation { max_edge: 1.0, ..quality(0.01, 15.0) }).is_none());
+    // a hole moved out past the plate's side: the top and bottom keep it as a loop outside their
+    // outer one, which SMLib's mesh shows and this mesher would fill in
+    let plate = create_box([-30.0, -20.0, 0.0], 60.0, 40.0, 10.0).unwrap();
+    let mut moved = boolean_difference(plate, create_cylinder([0.0, 0.0, -10.0], 5.0, 30.0).unwrap()).unwrap();
+    let hole = moved.faces().iter().find(|face| !face.surface().is_planar()).unwrap().handle();
+    moved.replace_faces(&[hole], 0.0, [40.0, 0.0, 0.0]).unwrap();
+    assert!(moved.tessellate_by_mesher(&quality(0.01, 15.0)).is_none());
     // either way, tessellate gives a mesh
     for body in [&sphere, &cylinder] {
         assert!(!body.tessellate(&quality(0.01, 15.0)).unwrap().stream().is_empty());
     }
-    drop((sphere, cylinder));
+    drop((sphere, cylinder, moved));
     thread::bury();
 }

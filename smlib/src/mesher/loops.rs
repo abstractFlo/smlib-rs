@@ -5,7 +5,7 @@
 
 use super::chart::Chart;
 use super::edges::EdgeSamples;
-use super::{FaceNeeds, Limits};
+use super::{trace, FaceNeeds, Limits};
 use crate::{Edge, Face, Point};
 use std::collections::HashMap;
 
@@ -51,8 +51,11 @@ pub(super) fn boundary(face: &Face, needs: &FaceNeeds, samples: &HashMap<Edge, E
     let chart = &needs.chart;
     let pole_step = needs.steps[0].unwrap_or(limits.surface_angle);
     let mut layouts = Vec::new();
+    // how many layouts the outer loop, which comes first, gave
+    let mut outer_layouts = None;
     for loop_edges in face.boundary_loops().ok()? {
         layouts.extend(lay_out(chart, loop_indices(&loop_edges, samples)?, points, limits, pole_step)?);
+        outer_layouts.get_or_insert(layouts.len());
     }
     if layouts.is_empty() || layouts.iter().any(|layout| layout.turns[1] != 0 || layout.turns[0].abs() > 1) {
         return None;
@@ -78,6 +81,11 @@ pub(super) fn boundary(face: &Face, needs: &FaceNeeds, samples: &HashMap<Edge, E
             layout.shift([toward(0), toward(1)]);
         }
     }
+    // a hole outside its face's outer loop (left there by an edit its neighbours could not follow)
+    // would be meshed as a piece of the face: such a face is SMLib's to mesh, whose mesh shows it
+    if cut.is_none() && outer_layouts == Some(1) && layouts[1..].iter().any(|hole| lies_outside(hole, &layouts[0])) {
+        return trace("a hole of a face lies outside its outer loop");
+    }
     let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for layout in &layouts {
         for (at, _) in layout.polyline() {
@@ -88,6 +96,29 @@ pub(super) fn boundary(face: &Face, needs: &FaceNeeds, samples: &HashMap<Edge, E
         }
     }
     Some(Boundary { layouts, cut, low, high })
+}
+
+/// Whether a loop lies outside `outer` in the parameters: its first point clear of the outer loop's
+/// sides, by the number of times a ray from it crosses them.
+fn lies_outside(hole: &Layout, outer: &Layout) -> bool {
+    let sides: Vec<([f64; 2], [f64; 2])> = outer.parameters.iter().zip(outer.parameters.iter().cycle().skip(1)).map(|(&from, &to)| (from, to)).collect();
+    let span = outer.parameters.iter().fold(0.0f64, |largest, at| largest.max(at[0].abs()).max(at[1].abs()));
+    let near = 1e-9 * (1.0 + span);
+    let on_a_side = |point: [f64; 2]| {
+        sides.iter().any(|&(from, to)| {
+            let along = [to[0] - from[0], to[1] - from[1]];
+            let offset = [point[0] - from[0], point[1] - from[1]];
+            let squared = along[0] * along[0] + along[1] * along[1];
+            let share = if squared > 0.0 { ((offset[0] * along[0] + offset[1] * along[1]) / squared).clamp(0.0, 1.0) } else { 0.0 };
+            (offset[0] - share * along[0]).hypot(offset[1] - share * along[1]) <= near
+        })
+    };
+    // a point of the hole off the outer loop's sides (a hole may touch the outer loop at a corner)
+    let Some(&point) = hole.parameters.iter().find(|&&point| !on_a_side(point)) else {
+        return false;
+    };
+    let crossings = sides.iter().filter(|&&(from, to)| (from[1] > point[1]) != (to[1] > point[1]) && point[0] < from[0] + (point[1] - from[1]) / (to[1] - from[1]) * (to[0] - from[0])).count();
+    crossings % 2 == 0
 }
 
 /// A band's two loops started where they come closest round the axis, away from the holes in the

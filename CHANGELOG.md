@@ -21,7 +21,8 @@ NVIDIA's its SMLib is based on.
   the faces' normals turn along them; a triangle that lies turned over across a tight bend is split
   until it lies right. A body goes to SMLib, with the same result as before, when it holds a whole
   sphere, a free-form face with a side that shrinks to a point, or one whose mesh folds over in
-  triangles too small to split, and when the mesh is asked for with `max_edge` or `max_aspect`
+  triangles too small to split, or a face with a hole outside its outer loop (as a face moved by
+  `replace_faces` can leave it), whose mesh by SMLib shows that, and when the mesh is asked for with `max_edge` or `max_aspect`
   (textures).
   Measured on one machine (median of 5 runs, SMLib → own), for a mesh export (chord 0.015 % of
   the diagonal, 3°): an enclosure of 83 faces 1648 → 195 ms, a torus 243 → 21 ms, a box rounded
