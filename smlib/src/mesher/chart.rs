@@ -104,6 +104,48 @@ impl<'body> FreeForm<'body> {
         Some(free)
     }
 
+    /// How many grid lines a unit of parameter `axis` needs, piece by piece of the stretch from `low`
+    /// to `high`: where the normal turns along it, a line a step apart by the chord and the angle,
+    /// the most any line across the face needs there. The turning is summed over a few samples
+    /// within each piece, so that a bend that turns back within it still counts.
+    fn densities(&self, axis: usize, low: [f64; 2], high: [f64; 2], limits: &Limits) -> Vec<f64> {
+        const PIECES: usize = 32;
+        const WITHIN: usize = 2;
+        const ACROSS: usize = 9;
+        let other = 1 - axis;
+        let samples = PIECES * WITHIN;
+        let piece_width = (high[axis] - low[axis]) / PIECES as f64;
+        let mut densities = vec![0.0; PIECES];
+        for across in 0..ACROSS {
+            let mut at = [0.0; 2];
+            at[other] = low[other] + (high[other] - low[other]) * across as f64 / (ACROSS - 1) as f64;
+            let mut previous: Option<Vector> = None;
+            let (mut turned, mut travelled) = (0.0, 0.0);
+            for sample in 0..=samples {
+                at[axis] = low[axis] + (high[axis] - low[axis]) * sample as f64 / samples as f64;
+                let current = self.derivatives(at).and_then(|(_, along_u, along_v)| {
+                    let normal = cross(along_u, along_v);
+                    (length(normal) > 0.0).then(|| (normalized(normal), length(if axis == 0 { along_u } else { along_v })))
+                });
+                if let (Some(first), Some((second, speed))) = (previous, current) {
+                    turned += dot(first, second).clamp(-1.0, 1.0).acos();
+                    travelled += speed;
+                }
+                previous = current.map(|(normal, _)| normal);
+                if sample > 0 && sample % WITHIN == 0 {
+                    let piece = sample / WITHIN - 1;
+                    let turning = turned / piece_width;
+                    let speed = travelled / WITHIN as f64;
+                    if turning > 1e-9 && speed > 0.0 {
+                        densities[piece] = f64::max(densities[piece], turning / angle_step(speed / turning, limits));
+                    }
+                    (turned, travelled) = (0.0, 0.0);
+                }
+            }
+        }
+        densities
+    }
+
     /// Whether the line where parameter `axis` is `value` shrinks to a point.
     fn shrinks_to(&self, axis: usize, value: f64) -> bool {
         let other = 1 - axis;
@@ -193,22 +235,25 @@ impl<'body> FreeForm<'body> {
         let guess = match self.surface.closest_point(point).ok().and_then(|(_, uv, _)| uv) {
             Some(uv) if self.swapped => [uv[1], uv[0]],
             Some(uv) => uv,
-            None => {
-                const ACROSS: usize = 9;
-                let mut nearest = (f64::INFINITY, self.low);
-                for column in 0..=ACROSS {
-                    for row in 0..=ACROSS {
-                        let at = [0, 1].map(|axis| self.low[axis] + (self.high[axis] - self.low[axis]) * [column, row][axis] as f64 / ACROSS as f64);
-                        let distance = length(subtract(self.point(at), point));
-                        if distance < nearest.0 {
-                            nearest = (distance, at);
-                        }
-                    }
-                }
-                nearest.1
-            }
+            None => self.nearest_on_grid(point),
         };
         self.project(point, guess)
+    }
+
+    /// The parameters of the point nearest `point` on a coarse grid over the domain.
+    fn nearest_on_grid(&self, point: Point) -> [f64; 2] {
+        const ACROSS: usize = 9;
+        let mut nearest = (f64::INFINITY, self.low);
+        for column in 0..=ACROSS {
+            for row in 0..=ACROSS {
+                let at = [0, 1].map(|axis| self.low[axis] + (self.high[axis] - self.low[axis]) * [column, row][axis] as f64 / ACROSS as f64);
+                let distance = length(subtract(self.point(at), point));
+                if distance < nearest.0 {
+                    nearest = (distance, at);
+                }
+            }
+        }
+        nearest.1
     }
 }
 
@@ -299,6 +344,15 @@ impl<'body> Chart<'body> {
                 combine(frame.origin, &[(2.0 * u * scale, frame.x), (2.0 * v * scale, frame.y), ((1.0 - squared) * scale, frame.z)])
             }
             Chart::Free(free) => free.point([u, v]),
+        }
+    }
+
+    /// The point at these parameters and the unit normal there, from one evaluation where the
+    /// surface is free-form.
+    pub(super) fn point_and_normal(&self, u: f64, v: f64) -> (Point, Vector) {
+        match self {
+            Chart::Free(free) => free.derivatives([u, v]).map_or(([f64::NAN; 3], [f64::NAN; 3]), |(point, along_u, along_v)| (point, normalized(cross(along_u, along_v)))),
+            _ => (self.point(u, v), self.normal(u, v)),
         }
     }
 
@@ -410,6 +464,56 @@ impl<'body> Chart<'body> {
                 (turning > 1e-9).then(|| angle_step(free.lengths[axis] / turning, limits) / turning)
             }),
         }
+    }
+
+    /// The lines of the seeds' grid along `axis` between `low` and `high`, the ends left out: a step
+    /// apart, or on a free-form surface as close as it bends there, wider where it runs flat.
+    pub(super) fn seed_lines(&self, axis: usize, step: f64, low: [f64; 2], high: [f64; 2], limits: &Limits) -> Vec<f64> {
+        let (from, to) = (low[axis], high[axis]);
+        let Chart::Free(free) = self else {
+            let count = ((to - from) / step).ceil().max(1.0) as usize;
+            let spacing = (to - from) / count as f64;
+            return (1..count).map(|line| from + line as f64 * spacing).collect();
+        };
+        let densities = free.densities(axis, low, high, limits);
+        let width = (to - from) / densities.len() as f64;
+        let total: f64 = densities.iter().map(|density| density * width).sum();
+        if !(total.is_finite() && total > 0.0) {
+            return Vec::new();
+        }
+        let count = total.ceil() as usize;
+        let mut lines = Vec::with_capacity(count.saturating_sub(1));
+        let (mut piece, mut before) = (0, 0.0);
+        for line in 1..count {
+            let wanted = total * line as f64 / count as f64;
+            while piece + 1 < densities.len() && before + densities[piece] * width < wanted {
+                before += densities[piece] * width;
+                piece += 1;
+            }
+            let share = if densities[piece] > 0.0 { ((wanted - before) / (densities[piece] * width)).clamp(0.0, 1.0) } else { 0.0 };
+            lines.push(from + (piece as f64 + share) * width);
+        }
+        lines
+    }
+
+    /// A free-form surface's parameters and unit normal at a point on it, found from `guess` (the
+    /// parameters of a point near it) or anew; None for other charts, and where the point lies off
+    /// the surface by more than the chord.
+    pub(super) fn free_normal_at(&self, point: Point, guess: Option<[f64; 2]>, chord: f64) -> Option<([f64; 2], Vector)> {
+        let Chart::Free(free) = self else {
+            return None;
+        };
+        // from a neighbour's parameters, or from the nearest point of a coarse grid, before asking
+        // SMLib to search the whole surface
+        let guess = guess.unwrap_or_else(|| free.nearest_on_grid(point));
+        let near = free.project(point, guess).filter(|(_, off)| *off <= chord);
+        let (at, off) = near.or_else(|| free.locate(point))?;
+        if off > chord {
+            return None;
+        }
+        let (_, along_u, along_v) = free.derivatives(at)?;
+        let normal = cross(along_u, along_v);
+        (length(normal) > 0.0).then(|| (at, normalized(normal)))
     }
 
     /// Whether `start` and `end`, along an edge of the face, lie further apart than its mesh steps.

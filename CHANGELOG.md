@@ -16,13 +16,19 @@ NVIDIA's its SMLib is based on.
   stereographically from a point off the face, a free-form face in parameters scaled to its
   lengths) and refined where it strays from the exact surface or turns past the angle. Planes,
   cones, cylinders, spheres and tori are meshed this way, and so are free-form faces (B-splines,
-  surfaces of revolution and of extrusion). A body goes to SMLib, with the same result as before,
-  when it holds a whole sphere, a free-form face with a side that shrinks to a point, or one whose
-  mesh would fold over, and when the mesh is asked for with `max_edge` or `max_aspect` (textures).
-  Measured on one machine (median of 10 runs, SMLib → own), for a mesh export (chord 0.015 % of
-  the diagonal, 3°): an enclosure of 83 faces 1793 → 321 ms, a torus 258 → 31 ms, a box rounded
-  on every edge 199 → 6.9 ms, a profile turned from a spline 253 → 74 ms; for the view (0.08 %,
-  15°): the enclosure 262 → 21 ms, the turned profile 39 → 9.5 ms. A body that goes to SMLib costs
+  surfaces of revolution and of extrusion). A free-form face starts from a grid of points as close
+  as the surface bends there and wider where it runs flat, and its edges are sampled as finely as
+  the faces' normals turn along them; a triangle that lies turned over across a tight bend is split
+  until it lies right. A body goes to SMLib, with the same result as before, when it holds a whole
+  sphere, a free-form face with a side that shrinks to a point, or one whose mesh folds over in
+  triangles too small to split, and when the mesh is asked for with `max_edge` or `max_aspect`
+  (textures).
+  Measured on one machine (median of 5 runs, SMLib → own), for a mesh export (chord 0.015 % of
+  the diagonal, 3°): an enclosure of 83 faces 1648 → 195 ms, a torus 243 → 21 ms, a box rounded
+  on every edge 174 → 6.1 ms, a profile turned from a spline 247 → 52 ms; for the view (0.08 %,
+  15°): the enclosure 225 → 14 ms, the turned profile 35 → 7.4 ms. A vase of 121 free-form faces
+  with narrow twisted flutes (chord 0.036 mm, 3°, median of 3): 20.4 s and 1.79 million triangles
+  → 3.4 s and 1.46 million triangles, closed and within the chord. A body that goes to SMLib costs
   no more than before.
   `Brep::tessellate_by_mesher` and `Brep::tessellate_by_kernel` choose one of the two.
 - `Surface::analytic` tells the exact plane, cone or cylinder, sphere or torus behind a surface

@@ -10,14 +10,16 @@ use super::outline::{Outline, Segment};
 use super::{trace, FaceNeeds, Limits, MeshArrays};
 use crate::analytic::{self, dot};
 use crate::{Edge, Face, Point, Vector};
-use spade::handles::FixedVertexHandle;
+use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
 use spade::{ConstrainedDelaunayTriangulation, HasPosition, Point2, Triangulation};
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 /// points one face may take
 const FACE_POINTS: usize = 200_000;
-/// rounds of refinement per face: a face not done by then goes to SMLib
-const REFINE_ROUNDS: usize = 48;
+/// rounds of refinement per face: a face not done by then goes to SMLib; a split that leaves its
+/// neighbour to be split next may walk round a face a triangle a round
+const REFINE_ROUNDS: usize = 400;
 /// halvings of a band's cut, at most
 const CUT_DEPTH: u32 = 20;
 
@@ -71,20 +73,20 @@ impl FaceMesh<'_> {
         if let Some(&handle) = self.placed.get(&key) {
             return (self.globals[self.cdt.vertex(handle).data().local] == global).then_some(handle);
         }
-        let handle = self.insert(parameters, global)?;
+        let normal = self.chart.normal(parameters[0], parameters[1]);
+        let handle = self.insert(parameters, global, normal)?;
         self.placed.insert(key, handle);
         Some(handle)
     }
 
-    fn insert(&mut self, parameters: [f64; 2], global: u32) -> Option<FixedVertexHandle> {
+    fn insert(&mut self, parameters: [f64; 2], global: u32, normal: Vector) -> Option<FixedVertexHandle> {
+        if !normal.iter().all(|coordinate| coordinate.is_finite()) {
+            return None;
+        }
         let [x, y] = self.scaled(parameters);
         let before = self.cdt.num_vertices();
         let handle = self.cdt.insert(Site { position: Point2::new(x, y), local: self.parameters.len() }).ok()?;
         if self.cdt.num_vertices() == before || self.parameters.len() >= FACE_POINTS {
-            return None;
-        }
-        let normal = self.chart.normal(parameters[0], parameters[1]);
-        if !normal.iter().all(|coordinate| coordinate.is_finite()) {
             return None;
         }
         self.parameters.push(parameters);
@@ -93,15 +95,14 @@ impl FaceMesh<'_> {
         Some(handle)
     }
 
-    /// A point inside the face, on the surface.
-    fn add_inside(&mut self, parameters: [f64; 2], points: &mut Vec<Point>) -> Option<()> {
-        let point = self.chart.point(parameters[0], parameters[1]);
+    /// A point inside the face, on the surface, with the surface's normal there.
+    fn add_inside(&mut self, parameters: [f64; 2], (point, normal): (Point, Vector), points: &mut Vec<Point>) -> Option<FixedVertexHandle> {
         if !point.iter().all(|coordinate| coordinate.is_finite()) {
             return None;
         }
-        self.insert(parameters, points.len() as u32)?;
+        let handle = self.insert(parameters, points.len() as u32, normal)?;
         points.push(point);
-        Some(())
+        Some(handle)
     }
 
     /// A line of the boundary through these points, each kept as a constraint.
@@ -131,8 +132,13 @@ pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &
     let (low, high) = (boundary.low, boundary.high);
     let steps = shape.steps(limits, low[1], high[1]);
     let scales = if let Some(lengths) = shape.lengths() {
-        // a free-form surface: its parameters stretched to about their lengths in space
-        lengths
+        match steps {
+            // a free-form surface that bends both ways: one step across in each direction, so the
+            // seeds' grid is square in the triangulation and its triangles join near points
+            [Some(step_u), Some(step_v)] => [1.0 / step_u, 1.0 / step_v],
+            // otherwise its parameters stretched to about their lengths in space
+            _ => lengths,
+        }
     } else {
         match steps {
             // a plane: its own lengths, for even triangles
@@ -159,7 +165,7 @@ pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &
         segments: Vec::new(),
     };
     constrain_boundary(&mut face_mesh, shape, limits, &boundary, points)?;
-    seed(&mut face_mesh, shape, steps, low, high, points)?;
+    seed(&mut face_mesh, shape, steps, low, high, limits, points)?;
     refine(&mut face_mesh, shape, limits, points)?;
     unfolded(&face_mesh, shape, points)?;
     let sense = sense(face, shape)?;
@@ -203,7 +209,7 @@ fn sample_cut(shape: &Chart, limits: &Limits, start: [f64; 2], end: [f64; 2], de
 
 /// Points inside the face a step apart, so refinement starts near done: where the face bends both
 /// ways, on a grid in its parameters (tori) or in rings round the middle of its chart (spheres).
-fn seed(face_mesh: &mut FaceMesh, shape: &Chart, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], points: &mut Vec<Point>) -> Option<()> {
+fn seed(face_mesh: &mut FaceMesh, shape: &Chart, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], limits: &Limits, points: &mut Vec<Point>) -> Option<()> {
     let [Some(step_u), Some(step_v)] = steps else {
         return Some(());
     };
@@ -216,27 +222,39 @@ fn seed(face_mesh: &mut FaceMesh, shape: &Chart, steps: [Option<f64>; 2], low: [
         for (parameters, room) in seeds {
             let at = face_mesh.scaled(parameters);
             if outline.inside(at) && outline.clear_of(at, 0.4 * room * face_mesh.scales[0]) {
-                face_mesh.add_inside(parameters, points)?;
+                face_mesh.add_inside(parameters, shape.point_and_normal(parameters[0], parameters[1]), points)?;
             }
         }
         return Some(());
     }
-    let counts = [((high[0] - low[0]) / step_u).ceil().max(1.0) as usize, ((high[1] - low[1]) / step_v).ceil().max(1.0) as usize];
-    if counts[0] * counts[1] > FACE_POINTS {
+    let columns = shape.seed_lines(0, step_u, low, high, limits);
+    let rows = shape.seed_lines(1, step_v, low, high, limits);
+    if columns.len() * rows.len() > FACE_POINTS {
         return None;
     }
-    let spacing = [(high[0] - low[0]) / counts[0] as f64, (high[1] - low[1]) / counts[1] as f64];
-    let keep_off = 0.4 * (spacing[0] * face_mesh.scales[0]).min(spacing[1] * face_mesh.scales[1]);
-    for row in 1..counts[1] {
-        for column in 1..counts[0] {
-            let parameters = [low[0] + column as f64 * spacing[0], low[1] + row as f64 * spacing[1]];
+    let (column_rooms, row_rooms) = (rooms(&columns, low[0], high[0]), rooms(&rows, low[1], high[1]));
+    for (&v, row_room) in rows.iter().zip(&row_rooms) {
+        for (&u, column_room) in columns.iter().zip(&column_rooms) {
+            let parameters = [u, v];
             let at = face_mesh.scaled(parameters);
+            let keep_off = 0.4 * (column_room * face_mesh.scales[0]).min(row_room * face_mesh.scales[1]);
             if outline.inside(at) && outline.clear_of(at, keep_off) {
-                face_mesh.add_inside(parameters, points)?;
+                face_mesh.add_inside(parameters, shape.point_and_normal(parameters[0], parameters[1]), points)?;
             }
         }
     }
     Some(())
+}
+
+/// The room round each of the grid's lines: the nearer of its neighbours, the ends counted as such.
+fn rooms(lines: &[f64], low: f64, high: f64) -> Vec<f64> {
+    (0..lines.len())
+        .map(|index| {
+            let before = if index == 0 { low } else { lines[index - 1] };
+            let after = lines.get(index + 1).copied().unwrap_or(high);
+            (lines[index] - before).min(after - lines[index])
+        })
+        .collect()
 }
 
 /// The triangles inside the face's loops, by face index: a step across a loop's segment goes in or out.
@@ -292,7 +310,8 @@ const FLAT_IN_PARAMETERS: f64 = 1e-9;
 /// Where to put a point into a triangle that strays from the surface by more than the chord or
 /// bends more than the angle; None when it fits. `constrained[i]` tells whether the side from
 /// corner i to corner i + 1 lies on the boundary, which keeps its points.
-fn split_point(shape: &Chart, limits: &Limits, corners: [[f64; 2]; 3], spots: [Point; 3], normals: [Vector; 3], constrained: [bool; 3]) -> Option<[f64; 2]> {
+fn split_point(shape: &Chart, limits: &Limits, triangle: &Triangle, sides: &mut SideDeviations) -> Option<[f64; 2]> {
+    let Triangle { locals, corners, spots, normals, constrained } = *triangle;
     let mut worst: Option<(f64, [f64; 2])> = None;
     // the longest side in space (squared), its middle in the parameters, whether it is the boundary
     let mut longest: Option<(f64, [f64; 2], bool)> = None;
@@ -307,7 +326,8 @@ fn split_point(shape: &Chart, limits: &Limits, corners: [[f64; 2]; 3], spots: [P
         if on_boundary {
             continue;
         }
-        let off = shape.deviation(middle, [0, 1, 2].map(|axis| 0.5 * (spots[first][axis] + spots[second][axis])));
+        let key = (locals[first].min(locals[second]), locals[first].max(locals[second]));
+        let off = *sides.entry(key).or_insert_with(|| shape.deviation(middle, [0, 1, 2].map(|axis| 0.5 * (spots[first][axis] + spots[second][axis]))));
         if off > limits.chord && worst.is_none_or(|(largest, _)| off > largest) {
             worst = Some((off, middle));
         }
@@ -346,6 +366,41 @@ fn split_point(shape: &Chart, limits: &Limits, corners: [[f64; 2]; 3], spots: [P
     None
 }
 
+/// A triangle being looked at: its corners' indices into the face's lists, their parameters, their
+/// points, the surface's normals there, and which of its sides (from corner i to i + 1) are boundary.
+struct Triangle {
+    locals: [usize; 3],
+    corners: [[f64; 2]; 3],
+    spots: [Point; 3],
+    normals: [Vector; 3],
+    constrained: [bool; 3],
+}
+
+/// How far the middle of each side looked at lies from the surface, by its corners' indices: a
+/// side shared by two triangles is measured once.
+type SideDeviations = HashMap<(usize, usize), f64, BuildHasherDefault<IndexHasher>>;
+
+/// A hasher for small indices: multiply and rotate, no defence against chosen keys needed here.
+#[derive(Default)]
+struct IndexHasher(u64);
+
+impl Hasher for IndexHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
+}
+
 /// Whether a new point lies within a small share of the chord of a triangle's corner.
 fn lands_on_a_corner(point: Point, spots: [Point; 3], limits: &Limits) -> bool {
     let near = (SMALLEST_TILTING * limits.chord).powi(2);
@@ -361,49 +416,98 @@ fn refine(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, points: &mut
     if shape.is_flat() {
         return Some(());
     }
-    // triangles found close enough to the surface, by their corners: they stay so while they stand
-    let mut finished: HashSet<[usize; 3]> = HashSet::new();
+    // the triangles to look at: at first all inside the loops, then only those round the points
+    // added in the round before (every triangle a point changes has it for a corner); the others
+    // were found close enough to the surface, and stay so while they stand
+    let mut fresh: Option<Vec<FixedFaceHandle<InnerTag>>> = None;
+    let mut sides = SideDeviations::default();
     for _ in 0..REFINE_ROUNDS {
-        let inside = inside_triangles(&face_mesh.cdt);
-        let mut wanted: Vec<[f64; 2]> = Vec::new();
+        let triangles = fresh.take().unwrap_or_else(|| {
+            let inside = inside_triangles(&face_mesh.cdt);
+            face_mesh.cdt.inner_faces().map(|triangle| triangle.fix()).filter(|fixed| inside[fixed.index()]).collect()
+        });
+        let mut wanted: Vec<([f64; 2], (Point, Vector))> = Vec::new();
         let mut seen: HashSet<(u64, u64)> = HashSet::new();
-        for triangle in face_mesh.cdt.inner_faces().filter(|triangle| inside[triangle.fix().index()]) {
+        for fixed in triangles {
+            let triangle = face_mesh.cdt.face(fixed);
             let locals = triangle.vertices().map(|vertex| vertex.data().local);
-            let mut key = locals;
-            key.sort_unstable();
-            if finished.contains(&key) {
-                continue;
-            }
             let corners = locals.map(|local| face_mesh.parameters[local]);
             let spots = locals.map(|local| points[face_mesh.globals[local] as usize]);
             // adjacent_edges()[i] runs from vertices()[i] to vertices()[i + 1]
             let constrained = triangle.adjacent_edges().map(|edge| edge.as_undirected().data().is_constraint_edge());
             let normals = locals.map(|local| face_mesh.normals[local]);
-            if folded(shape, spots, normals) {
-                // refinement does not unfold it: no use going on
-                return trace("a free-form face's mesh folds over");
-            }
-            match split_point(shape, limits, corners, spots, normals, constrained) {
+            let split = if folded(shape, spots, normals) {
+                // a triangle across a tight bend may lie turned over only for being coarse, and
+                // comes right when split; one too small to split lies folded on the surface itself
+                let Some(at) = fold_split(corners, spots, constrained, limits) else {
+                    return trace("a free-form face's mesh folds over");
+                };
+                Some(at)
+            } else {
+                split_point(shape, limits, &Triangle { locals, corners, spots, normals, constrained }, &mut sides)
+            };
+            if let Some(at) = split {
+                let key = (at[0].to_bits(), at[1].to_bits());
+                if seen.contains(&key) {
+                    continue;
+                }
+                let (point, normal) = shape.point_and_normal(at[0], at[1]);
                 // a point that would fall onto a corner in space (on a pole's line, or creeping up
                 // on a line of points) cannot bring the triangle closer
-                Some(at) if !lands_on_a_corner(shape.point(at[0], at[1]), spots, limits) => {
-                    if seen.insert((at[0].to_bits(), at[1].to_bits())) {
-                        wanted.push(at);
-                    }
-                }
-                _ => {
-                    finished.insert(key);
+                if !lands_on_a_corner(point, spots, limits) {
+                    seen.insert(key);
+                    wanted.push((at, (point, normal)));
                 }
             }
         }
         if wanted.is_empty() {
             return Some(());
         }
-        for at in wanted {
-            face_mesh.add_inside(at, points)?;
+        let mut added = Vec::with_capacity(wanted.len());
+        for (at, surface) in wanted {
+            added.push(face_mesh.add_inside(at, surface, points)?);
         }
+        fresh = triangles_round(&face_mesh.cdt, &added);
     }
     trace(&format!("a face still strays from its surface after {REFINE_ROUNDS} rounds of refinement"))
+}
+
+/// The triangles with one of these points for a corner, each once; None where one of the points
+/// lies on the boundary, so that some of them may lie outside it.
+fn triangles_round(cdt: &ConstrainedDelaunayTriangulation<Site>, vertices: &[FixedVertexHandle]) -> Option<Vec<FixedFaceHandle<InnerTag>>> {
+    let mut triangles = Vec::with_capacity(6 * vertices.len());
+    for &vertex in vertices {
+        for edge in cdt.vertex(vertex).out_edges() {
+            if edge.as_undirected().data().is_constraint_edge() {
+                return None;
+            }
+            if let Some(triangle) = edge.face().as_inner() {
+                triangles.push(triangle.fix());
+            }
+        }
+    }
+    triangles.sort_unstable_by_key(|triangle| triangle.index());
+    triangles.dedup();
+    Some(triangles)
+}
+
+/// Where to split a triangle that lies turned over: the middle of its longest side in space, or
+/// its centre where that side is the boundary; None where the triangle is too small to split.
+fn fold_split(corners: [[f64; 2]; 3], spots: [Point; 3], constrained: [bool; 3], limits: &Limits) -> Option<[f64; 2]> {
+    let (span, side) = (0..3)
+        .map(|side| {
+            let along = analytic::subtract(spots[(side + 1) % 3], spots[side]);
+            (dot(along, along), side)
+        })
+        .fold((0.0, 0), |longest, candidate| if candidate.0 > longest.0 { candidate } else { longest });
+    if span < (SMALLEST_TILTING * limits.chord).powi(2) {
+        return None;
+    }
+    if constrained[side] {
+        return Some([(corners[0][0] + corners[1][0] + corners[2][0]) / 3.0, (corners[0][1] + corners[1][1] + corners[2][1]) / 3.0]);
+    }
+    let (first, second) = (corners[side], corners[(side + 1) % 3]);
+    Some([0.5 * (first[0] + second[0]), 0.5 * (first[1] + second[1])])
 }
 
 /// Whether a triangle's corners go round the other way in space than in the parameters, where the
@@ -413,6 +517,16 @@ fn folded(shape: &Chart, spots: [Point; 3], normals: [Vector; 3]) -> bool {
         return false;
     }
     let across = analytic::cross(analytic::subtract(spots[1], spots[0]), analytic::subtract(spots[2], spots[0]));
+    // a triangle that is nearly a line in space has no side worth the name, only rounding
+    let longest = (0..3)
+        .map(|side| {
+            let along = analytic::subtract(spots[(side + 1) % 3], spots[side]);
+            dot(along, along)
+        })
+        .fold(0.0, f64::max);
+    if dot(across, across) < (FLATTEST_TILTING * longest).powi(2) {
+        return false;
+    }
     let toward = [0, 1, 2].map(|axis| normals[0][axis] + normals[1][axis] + normals[2][axis]);
     dot(across, toward) < 0.0
 }

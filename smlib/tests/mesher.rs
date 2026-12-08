@@ -122,6 +122,33 @@ fn assert_faithful(name: &str, body: &Brep, chord: f64, angle_deg: f64, relative
     }
 }
 
+/// A column of narrow flutes, twisted as it rises: free-form faces that bend tightly at the flutes'
+/// tips and hardly between them, their normals swinging along edges whose chords hardly bend.
+fn twisted_flutes(flutes: usize, twist_deg: f64) -> Brep {
+    let (outer, inner, height) = (20.0, 18.0, 60.0);
+    let ring = |turn_deg: f64, z: f64| -> Vec<Curve> {
+        let sector = 360.0 / flutes as f64;
+        (0..flutes)
+            .map(|flute| {
+                let start = flute as f64 * sector + turn_deg;
+                // straight flanks from a tip down to the valley and up to the next tip
+                let points: Vec<[f64; 3]> = (0..=8)
+                    .map(|step| {
+                        let share = step as f64 / 8.0;
+                        let radius = inner + (outer - inner) * (2.0 * share - 1.0).abs();
+                        let angle = (start + share * sector).to_radians();
+                        [radius * angle.cos(), radius * angle.sin(), z]
+                    })
+                    .collect();
+                create_curve_interp(&points, 1).unwrap()
+            })
+            .collect()
+    };
+    let mut sections = ring(0.0, 0.0);
+    sections.extend(ring(twist_deg, height));
+    skin(&[flutes as u32, flutes as u32], &sections, 1, true).unwrap()
+}
+
 #[test]
 fn meshes_analytic_bodies_faithfully() {
     thread::start();
@@ -154,6 +181,18 @@ fn meshes_analytic_bodies_faithfully() {
         }
     }
     drop(cases);
+    thread::bury();
+}
+
+#[test]
+fn meshes_twisted_flutes_faithfully() {
+    thread::start();
+    let body = twisted_flutes(24, 45.0);
+    // as the view and as an export ask for it (0.08 % and 0.015 % of the diagonal)
+    for (chord, angle_deg) in [(0.05, 15.0), (0.01, 3.0)] {
+        assert_faithful("twisted flutes", &body, chord, angle_deg, 0.02);
+    }
+    drop(body);
     thread::bury();
 }
 

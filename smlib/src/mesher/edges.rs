@@ -4,7 +4,8 @@
 
 use super::{FaceNeeds, Limits};
 use crate::analytic::{cross, dot, length, subtract};
-use crate::{Edge, Point, Vertex};
+use crate::{Edge, Point, Vector, Vertex};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// samples one edge may take
@@ -37,14 +38,59 @@ pub(super) fn needs_split(start: Point, middle: Point, end: Point, limits: &Limi
     around.iter().any(|needs| needs.chart.too_far_apart(start, end, needs.steps, limits.chord))
 }
 
-/// One edge being sampled.
+/// Where a sample of an edge lies in each of its faces: the parameters there and the surface's unit
+/// normal, for each free-form face (None for the others).
+type FaceSpots = Vec<Option<([f64; 2], Vector)>>;
+
+/// One edge being sampled, with the parameters and normals of its free-form faces at its samples
+/// so far, by the sample's parameter.
 struct EdgeWalk<'walk, 'body> {
     edge: &'walk Edge<'body>,
     limits: &'walk Limits,
     around: &'walk [FaceNeeds<'body>],
+    free_normals: RefCell<HashMap<u64, FaceSpots>>,
 }
 
 impl EdgeWalk<'_, '_> {
+    /// The parameters and normals of the edge's free-form faces at a sample (None for its other
+    /// faces), found from those at `near`, a sample next to it, where there are any.
+    fn free_normals_at(&self, sample: (f64, Point), near: Option<&FaceSpots>) -> FaceSpots {
+        let key = sample.0.to_bits();
+        if let Some(normals) = self.free_normals.borrow().get(&key) {
+            return normals.clone();
+        }
+        let normals: FaceSpots = self
+            .around
+            .iter()
+            .enumerate()
+            .map(|(index, needs)| {
+                let guess = near.and_then(|near| near[index]).map(|(at, _)| at);
+                needs.chart.free_normal_at(sample.1, guess, self.limits.chord)
+            })
+            .collect();
+        self.free_normals.borrow_mut().insert(key, normals.clone());
+        normals
+    }
+
+    /// Whether a free-form face's normal turns by more than the surface angle from `start` over
+    /// `middle` to `end`: its triangles along the edge could not keep to the angle.
+    fn free_face_turns(&self, start: (f64, Point), middle: (f64, Point), end: (f64, Point)) -> bool {
+        if !self.around.iter().any(|needs| needs.chart.normal_follows_parameters()) {
+            return false;
+        }
+        let turns = |first: &FaceSpots, second: &FaceSpots| {
+            first.iter().zip(second).any(|pair| match pair {
+                (Some((_, first)), Some((_, second))) => dot(*first, *second).clamp(-1.0, 1.0).acos() > self.limits.surface_angle,
+                _ => false,
+            })
+        };
+        // a normal that swings away and back between the ends shows it only in the middle
+        let from = self.free_normals_at(start, None);
+        let between = self.free_normals_at(middle, Some(&from));
+        let to = self.free_normals_at(end, Some(&between));
+        turns(&from, &between) || turns(&between, &to)
+    }
+
     /// The samples after `start` up to `end`, halving the stretch while it needs it.
     fn refine(&self, start: (f64, Point), end: (f64, Point), depth: u32, samples: &mut Vec<(f64, Point)>) -> Option<()> {
         let at = |share: f64| -> Option<(f64, Point)> {
@@ -52,7 +98,7 @@ impl EdgeWalk<'_, '_> {
             Some((parameter, self.edge.point_at(parameter).ok()?))
         };
         let middle = at(0.5)?;
-        let mut split = needs_split(start.1, middle.1, end.1, self.limits, self.around);
+        let mut split = needs_split(start.1, middle.1, end.1, self.limits, self.around) || self.free_face_turns(start, middle, end);
         if !split && depth == 0 {
             // a curve that swings to both sides of its chord shows it only at its quarters
             let (quarter, three_quarters) = (at(0.25)?, at(0.75)?);
@@ -106,7 +152,7 @@ pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[
         }
     }
     corners.push((last, last_point));
-    let walk = EdgeWalk { edge, limits, around };
+    let walk = EdgeWalk { edge, limits, around, free_normals: RefCell::new(HashMap::new()) };
     let mut samples = vec![corners[0]];
     for pair in corners.windows(2) {
         walk.refine(pair[0], pair[1], 0, &mut samples)?;
