@@ -462,6 +462,19 @@ SMAPI_EXPORT SmApiStatus SmApiFilletEdgesRolled(
     double dThumbweight                  ///< [in ]: Thumbweight for blend (default 1.0)                    <br>
 );
 
+// Added in smlib-rs: as SmApiFilletEdges, every corner where three or more of the rounds meet
+// set back: its patch starts dSetback along each edge from the vertex instead of where the rails
+// cross, a larger and smoother corner. dSetback 0 is SmApiFilletEdges.
+SMAPI_EXPORT SmApiStatus SmApiFilletEdgesSetback(
+    SmBrep* pBrep,                        ///< [in/out]: Brep to fillet                                      <br>
+    SmTArray<SmEdge*>& rEdges,            ///< [in ]: Edges to fillet                                        <br>
+    double dRadius,                       ///< [in ]: Fillet radius                                          <br>
+    ULONG lXSectType,                     ///< [in ]: 0=linear, 1=circular, 2=blend curve                    <br>
+    ULONG lContinuity,                    ///< [in ]: 1=G1, 2=G2, 3=G3 for blend curves                      <br>
+    double dThumbweight,                  ///< [in ]: Thumbweight for blend (default 1.0)                    <br>
+    double dSetback                      ///< [in ]: Distance along each edge from the vertex to the patch  <br>
+);
+
 SMAPI_EXPORT SmApiStatus SmApiFilletEdgesPerEdge(
     SmBrep* pBrep,                                          ///< [in/out]: Brep to fillet                                  <br>
     SmTArray<SmEdge*>& rEdges,                              ///< [in ]: Edges to fillet                                    <br>

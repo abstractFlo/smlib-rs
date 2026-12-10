@@ -45,6 +45,11 @@ NVIDIA's its SMLib is based on.
   faces (G1, G2 or G3). Where a box's end faces cut the round of a straight edge, G2 takes equal
   distances only. In SMLib, a fillet law with a second law (`SmFilletLaw::SetSecondLaw`) gives the
   two setbacks to the new fillet solver `SmTwoSetbackFS`.
+- `Brep::fillet_edges_setback` (`SmApiFilletEdgesSetback`, new in SM_API): rounds as
+  `fillet_edges` does, every corner where three or more of the rounds meet set back: its patch
+  starts the setback along each edge from the vertex, a larger and smoother corner. It must reach
+  past where the rounds' rails would cross (more than the radius at a right angle) and leave some
+  of each edge between the setbacks of its two ends; else it fails and the body is unchanged.
 
 ### Changed
 
@@ -101,6 +106,10 @@ NVIDIA's its SMLib is based on.
   plate with a boss 10.8 → 9.8 ms, a box with its upright edges rounded 26.4 → 25.4 ms.
 
 ### Fixed
+
+- A round's corner patch with five or more sides (a set-back corner, for one) is tangent to the
+  rounds along its whole border; it used to kink by up to about 5° between the ends of a round's
+  cross-section.
 
 - Where three rounds meet at an oblique corner, the corner's face now runs on into them without a
   kink. A G1 corner made a sphere that met the corner's edges but missed one round's tangent by

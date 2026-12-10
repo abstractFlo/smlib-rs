@@ -283,6 +283,16 @@ extern "C" {
 
     pub fn cs_fillet_edges(brep: *mut CsBrep, edges: *const *mut CsEdge, count: usize, radius: f64, cross_section: u32, continuity: u32, thumbweight: f64) -> c_int;
     pub fn cs_fillet_edges_rolled(brep: *mut CsBrep, edges: *const *mut CsEdge, count: usize, radius: f64, cross_section: u32, continuity: u32, thumbweight: f64) -> c_int;
+    pub fn cs_fillet_edges_setback(
+        brep: *mut CsBrep,
+        edges: *const *mut CsEdge,
+        count: usize,
+        radius: f64,
+        cross_section: u32,
+        continuity: u32,
+        thumbweight: f64,
+        setback: f64,
+    ) -> c_int;
     pub fn cs_fillet_edges_per_edge(
         brep: *mut CsBrep,
         edges: *const *mut CsEdge,

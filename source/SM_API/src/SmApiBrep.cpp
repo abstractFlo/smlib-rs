@@ -2154,6 +2154,91 @@ SmApiStatus SmApiFilletEdgesRolled
 } // SmApiFilletEdgesRolled
 
 /*******************************************************************//**
+PURPOSE --- Fillet edges, corners of three or more rounds set back
+NOTES ---   Added in smlib-rs; see SmApiBrep.h. SMLib's NxN corners carry a
+            setback distance that nothing in usd-brep sets.
+***********************************************************************/
+SmApiStatus SmApiFilletEdgesSetback
+(
+    SmBrep* pBrep,
+    SmTArray<SmEdge*>& rEdges,
+    double dRadius,
+    ULONG lXSectType,
+    ULONG lContinuity,
+    double dThumbweight,
+    double dSetback
+)
+{
+    if( !pBrep || rEdges.GetSize() < 1 || dSetback < 0.0 )
+        return SM_ERR_INVALID_INPUT;
+
+    if( !SmFilletExecutive::IsRadiusSupported( dRadius, pBrep->GetTolerance() ) )
+        return SM_ERR_INVALID_INPUT;
+
+    const SmContext* pContext = SmApiGetOrCreateContext();
+
+    SmFilletSurfaceGeneratorType eFSGType = SM_FSG_CIRCULAR;
+    if( lXSectType == 0 ) eFSGType = SM_FSG_LINEAR;
+    else if( lXSectType == 2 ) eFSGType = SM_FSG_BLEND_CURVE;
+
+    SmFilletExecutive sFilExec( *pContext, pBrep );
+    sFilExec.SetDoGlobalMerge( TRUE );
+
+    SER( sFilExec.SetFilletParameters( pBrep, rEdges,
+                                       eFSGType, SM_FS_CONST_RADIUS,
+                                       dRadius, NULL,
+                                       -1.0, -1.0, -1.0, -1.0,
+                                       lContinuity, dThumbweight ) );
+
+    SER( sFilExec.CreateFilletCorners() );
+
+    SmTArray<SmFilletCorner*>& rCorners = sFilExec.GetFilletCorners();
+    SmTArray<const SmVertex*> sSetBackVertices;
+    for( ULONG i = 0; i < rCorners.GetSize(); i++ )
+    {
+        const SmFilletCornerType eType = rCorners[i]->GetCornerType();
+        if( eType == SM_FCR_N_x_N_CONVEX || eType == SM_FCR_N_x_N_CONCAVE )
+            sSetBackVertices.Add( rCorners[i]->GetFilletedVertex() );
+    }
+
+    // the setbacks from both ends of an edge must leave some of it between them: corners that
+    // overlap crash the merge of their patches into the faces
+    for( ULONG i = 0; i < rEdges.GetSize(); i++ )
+    {
+        SmEdge* pEdge = rEdges[i];
+        const SmVertex* pStart = pEdge->GetVertex();
+        const SmVertex* pEnd = pEdge->GetOtherVertex( pStart );
+        ULONG lIndex;
+        ULONG lSetBackEnds = 0;
+        if( sSetBackVertices.FindElement( pStart, lIndex ) ) lSetBackEnds++;
+        if( pEnd != pStart && sSetBackVertices.FindElement( pEnd, lIndex ) ) lSetBackEnds++;
+        if( lSetBackEnds == 0 )
+            continue;
+        const double dLength = pEdge->GetCurve()->ApproximateLength( pEdge->GetInterval(), 5 );
+        if( lSetBackEnds * dSetback >= dLength - pBrep->GetTolerance() )
+            return SM_ERR_INVALID_INPUT;
+    }
+
+    for( ULONG i = 0; i < rCorners.GetSize(); i++ )
+    {
+        ULONG lIndex;
+        if( sSetBackVertices.FindElement( rCorners[i]->GetFilletedVertex(), lIndex ) )
+            rCorners[i]->SetSetBackDist( dSetback );
+    }
+
+    SER( sFilExec.DoFilleting() );
+
+    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+
+#ifdef SM_ASSERT_VALID
+    SM_ASSERT_VALID( pBrep );
+#endif
+
+    return SM_SUCCESS;
+
+} // SmApiFilletEdgesSetback
+
+/*******************************************************************//**
 PURPOSE --- Fillet edges with different radius/type per edge
 
 NOTES ---   Wraps per-edge SetFilletParameters overload

@@ -384,6 +384,16 @@ impl Brep {
         check(unsafe { ffi::cs_fillet_edges_rolled(self.mut_ptr(), raw.as_ptr(), raw.len(), radius, cross_section as u32, continuity, thumbweight) })
     }
 
+    /// Rounds the edges as `fillet_edges` does, every corner where three or more of the rounds meet
+    /// set back: its patch starts `setback` along each edge from the vertex instead of where the
+    /// rails cross, a larger and smoother corner. A `setback` of 0 is `fillet_edges`.
+    pub fn fillet_edges_setback(&mut self, edges: &[EdgeHandle], radius: f64, cross_section: CrossSection, continuity: u32, thumbweight: f64, setback: f64) -> Result<()> {
+        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        check(unsafe {
+            ffi::cs_fillet_edges_setback(self.mut_ptr(), raw.as_ptr(), raw.len(), radius, cross_section as u32, continuity, thumbweight, setback)
+        })
+    }
+
     pub fn fillet_edges_per_edge(&mut self, edges: &[EdgeHandle], radii: &[f64], cross_sections: &[CrossSection], continuity: u32, thumbweight: f64) -> Result<()> {
         let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
         // SmFilletSurfaceGeneratorType counts from SM_FSG_UNKNOWN (0): linear 1, circular 2, blend 3,

@@ -467,3 +467,95 @@ fn fillet_two_distances_where_two_tubes_meet_at_a_slant() {
     }
     thread::bury();
 }
+
+/// The volume a round of every edge of a 40 x 30 x 20 box at r 3 takes, its corners set back.
+fn box_rounded_set_back(cross_section: CrossSection, continuity: u32, setback: f64) -> smlib::Result<(usize, f64)> {
+    let mut body = create_box([0.0, 0.0, 0.0], 40.0, 30.0, 20.0).unwrap();
+    let volume_before = body.volume(1e-6).unwrap();
+    let edges: Vec<EdgeHandle> = body.edges().iter().map(|edge| edge.handle()).collect();
+    body.fillet_edges_setback(&edges, 3.0, cross_section, continuity, 1.0, setback)?;
+    assert!(body.is_manifold_solid(), "{cross_section:?} setback {setback}: not a closed solid");
+    Ok((body.face_count(), volume_before - body.volume(1e-6).unwrap()))
+}
+
+/// Every edge of a box rounded, its eight corners set back: each corner patch starts the setback
+/// along its three edges from the vertex, six sides (in six pieces) instead of three, and takes
+/// more the further back it starts. The setback was measured from the wrong end of an edge whose
+/// curve runs away from the corner, and corners whose setbacks overlap crashed.
+#[test]
+fn fillet_box_corners_set_back() {
+    thread::start();
+    for (cross_section, continuity) in [(CrossSection::Circular, 1), (CrossSection::Blend, 2)] {
+        let (faces, plain) = box_rounded_set_back(cross_section, continuity, 0.0).unwrap();
+        assert_eq!(faces, 26, "{cross_section:?} without a setback");
+        let mut taken_before = plain;
+        for setback in [3.2, 5.0, 9.0] {
+            let (faces, taken) = box_rounded_set_back(cross_section, continuity, setback).unwrap();
+            assert_eq!(faces, 6 + 12 + 8 * 6, "{cross_section:?} setback {setback}: faces");
+            assert!(taken > taken_before, "{cross_section:?} setback {setback} takes {taken}, not more than {taken_before}");
+            taken_before = taken;
+        }
+        // not past where the rails cross (r at a right angle), and overlapping along the 20 edges
+        for setback in [3.0, 10.0, 15.0] {
+            assert!(box_rounded_set_back(cross_section, continuity, setback).is_err(), "{cross_section:?} setback {setback}");
+        }
+    }
+    thread::bury();
+}
+
+/// A concave corner (an L's inner one) set back too.
+#[test]
+fn fillet_concave_corner_set_back() {
+    thread::start();
+    let block = create_box([0.0, 0.0, 0.0], 40.0, 30.0, 20.0).unwrap();
+    let cut = create_box([20.0, 15.0, -1.0], 30.0, 30.0, 30.0).unwrap();
+    let mut body = boolean_difference(block, cut).unwrap();
+    let edges: Vec<EdgeHandle> = body.edges().iter().map(|edge| edge.handle()).collect();
+    let outcome = body.fillet_edges_setback(&edges, 2.0, CrossSection::Blend, 2, 1.0, 3.0);
+    assert!(outcome.is_ok(), "{:?}", outcome.map_err(|error| error.message));
+    assert!(body.is_manifold_solid());
+    assert_eq!(body.face_count(), 98);
+    thread::bury();
+}
+
+/// The largest angle between the two faces' normals along any edge of the body, sampled at 7
+/// points of each edge.
+fn worst_kink_degrees(body: &Brep) -> f64 {
+    let mut worst: f64 = 0.0;
+    for edge in body.edges() {
+        let faces = edge.faces();
+        if faces.len() != 2 {
+            continue;
+        }
+        let (start, end) = edge.parameter_range().unwrap();
+        for step in 1..8 {
+            let point = edge.point_at(start + (end - start) * f64::from(step) / 8.0).unwrap();
+            let normals: Vec<[f64; 3]> = faces
+                .iter()
+                .filter_map(|face| {
+                    let (_, uv, _) = face.surface().closest_point(point).ok()?;
+                    let uv = uv?;
+                    face.outward_normal_at_uv(uv[0], uv[1]).ok()
+                })
+                .collect();
+            if normals.len() == 2 {
+                let cosine = normals[0].iter().zip(normals[1]).map(|(a, b)| a * b).sum::<f64>();
+                worst = worst.max(cosine.clamp(-1.0, 1.0).acos().to_degrees());
+            }
+        }
+    }
+    worst
+}
+
+#[test]
+fn fillet_box_corners_set_back_stay_tangent() {
+    thread::start();
+    for (cross_section, continuity, setback) in [(CrossSection::Circular, 1, 5.0), (CrossSection::Blend, 2, 4.0), (CrossSection::Blend, 2, 5.0)] {
+        let mut body = create_box([0.0, 0.0, 0.0], 40.0, 30.0, 20.0).unwrap();
+        let edges: Vec<EdgeHandle> = body.edges().iter().map(|edge| edge.handle()).collect();
+        body.fillet_edges_setback(&edges, 3.0, cross_section, continuity, 1.0, setback).unwrap();
+        let kink = worst_kink_degrees(&body);
+        assert!(kink < 0.2, "{cross_section:?} G{continuity} setback {setback}: the corner patches kink by {kink:.3} degrees");
+    }
+    thread::bury();
+}
