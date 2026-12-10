@@ -172,6 +172,7 @@ int cs_fillet_edges_rolled(CsBrep* brep, CsEdge* const* edges, size_t count, dou
 int cs_fillet_edges_per_edge(CsBrep* brep, CsEdge* const* edges, size_t count, const double* radii, const int32_t* cross_sections, uint32_t continuity, double thumbweight);
 int cs_variable_radius_fillet(CsBrep* brep, CsEdge* const* edges, size_t count, double start_radius, double end_radius, uint32_t cross_section, uint32_t continuity);
 int cs_chamfer_two_distances(CsBrep* brep, CsEdge* const* edges, CsFace* const* reference_faces, size_t count, const double* first, const double* second);
+int cs_fillet_two_distances(CsBrep* brep, CsEdge* const* edges, CsFace* const* reference_faces, size_t count, const double* first, const double* second, uint32_t continuity, double thumbweight);
 int cs_shell(const CsBrep* brep, double distance, int extended, int self_intersection, int create_solid, CsFace* const* faces, size_t face_count, CsBrep** result);
 int cs_offset(const CsBrep* brep, double distance, int extended, int self_intersection, CsBrep** result);
 int cs_cut(CsBrep* brep, const double point[3], const double normal[3]);

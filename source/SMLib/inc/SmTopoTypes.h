@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmTopoTypes.h
@@ -93,6 +94,7 @@ class SmProtoTopologyManager;
 #define SmSurfaceSurfaceFS_TYPE      (TOPO_BASE_TYPE + 44)
 #define SmConstantDistanceFS_TYPE    (TOPO_BASE_TYPE + 45)
 #define SmCurveBasedFS_TYPE          (TOPO_BASE_TYPE + 46)
+#define SmTwoSetbackFS_TYPE          (TOPO_BASE_TYPE + 47)  /* smlib-rs */
 
 #define SmSAGObject_TYPE             (TOPO_BASE_TYPE + 50)
 #define SmAssembly_TYPE              (TOPO_BASE_TYPE + 55)

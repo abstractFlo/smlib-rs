@@ -38,6 +38,13 @@ NVIDIA's its SMLib is based on.
 - `Surface::analytic` tells the exact plane, cone or cylinder, sphere or torus behind a surface
   (`Analytic`, placed by a `Frame`), also where SMLib keeps it as a general surface of revolution
   (rounds) or of extrusion (the sides of a swept sketch).
+- `Brep::fillet_two_distances` rounds edges with each edge's two faces set back by distances of
+  their own (`SmApiFilletEdgesTwoDistances`), on any edge between two faces: the round meets each
+  face at exactly its distance from the edge, also where the angle between the faces changes along
+  the edge, such as where two tubes meet at a slant. Its section is a blend curve tangent to both
+  faces (G1, G2 or G3). Where a box's end faces cut the round of a straight edge, G2 takes equal
+  distances only. In SMLib, a fillet law with a second law (`SmFilletLaw::SetSecondLaw`) gives the
+  two setbacks to the new fillet solver `SmTwoSetbackFS`.
 
 ### Changed
 

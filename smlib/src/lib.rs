@@ -405,6 +405,18 @@ impl Brep {
         check(unsafe { ffi::cs_chamfer_two_distances(self.mut_ptr(), raw.as_ptr(), faces.as_ptr(), raw.len(), first.as_ptr(), second.as_ptr()) })
     }
 
+    /// Rounds the edges, each edge's reference face set back by `first` and its other face by
+    /// `second` all along the edge, also where the angle between them changes along it: a blend
+    /// curve tangent to both faces (G1, or G2/G3 by `continuity`). Any edge between two faces.
+    pub fn fillet_two_distances(&mut self, edges: &[EdgeHandle], reference_faces: &[FaceHandle], first: &[f64], second: &[f64], continuity: u32, thumbweight: f64) -> Result<()> {
+        if reference_faces.len() != edges.len() || first.len() != edges.len() || second.len() != edges.len() {
+            return Err(Error::new("fillet_two_distances: one face and two distances per edge"));
+        }
+        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        let faces: Vec<_> = reference_faces.iter().map(|face| face.0).collect();
+        check(unsafe { ffi::cs_fillet_two_distances(self.mut_ptr(), raw.as_ptr(), faces.as_ptr(), raw.len(), first.as_ptr(), second.as_ptr(), continuity, thumbweight) })
+    }
+
     /// Keeps the side of the plane its normal points away from.
     pub fn cut(&mut self, point: Point, normal: Vector) -> Result<()> {
         check(unsafe { ffi::cs_cut(self.mut_ptr(), point.as_ptr(), normal.as_ptr()) })

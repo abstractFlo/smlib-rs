@@ -1427,6 +1427,23 @@ int cs_chamfer_two_distances(CsBrep* value, CsEdge* const* edges, CsFace* const*
     CS_CATCH("SmApiChamferEdgesTwoDistances")
 }
 
+int cs_fillet_two_distances(CsBrep* value, CsEdge* const* edges, CsFace* const* referenceFaces, size_t count, const double* first, const double* second, uint32_t continuity, double thumbweight)
+{
+    CS_TRY
+    SmTArray<SmEdge*> list = edgeList(edges, count);
+    SmTArray<SmFace*> faces;
+    SmTArray<double> firstDistances, secondDistances;
+    for (size_t index = 0; index < count; ++index)
+    {
+        faces.Add(asFace(referenceFaces[index]));
+        firstDistances.Add(first[index]);
+        secondDistances.Add(second[index]);
+    }
+    CS_CHECK("SmApiFilletEdgesTwoDistances", SmApiFilletEdgesTwoDistances(asBrep(value), list, faces, firstDistances, secondDistances, continuity, thumbweight));
+    return 0;
+    CS_CATCH("SmApiFilletEdgesTwoDistances")
+}
+
 int cs_shell(const CsBrep* value, double distance, int extended, int selfIntersection, int createSolid, CsFace* const* faces, size_t faceCount, CsBrep** result)
 {
     SmTArray<const SmFace*> open;
