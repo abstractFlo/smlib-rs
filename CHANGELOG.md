@@ -95,6 +95,19 @@ NVIDIA's its SMLib is based on.
   `examples/rounds_bench.rs`, a knob with 48 rounded grooves 3068 → 2959 ms, a heatsink 1158 →
   1106 ms (its union 161 → 134 ms), a plate with 600 holes 2706 → 2606 ms.
 
+### Fixed
+
+- Where three rounds meet at an oblique corner, the corner's face now runs on into them without a
+  kink. A G1 corner made a sphere that met the corner's edges but missed one round's tangent by
+  up to 3.4°; such a sphere (or surface of revolution) is now checked against the rounds' normals
+  and the corner gets a patch instead. The patch of G2 and G3 corners kinked by up to 14° (G2) and
+  19° (G3) towards its point side, because its cross tangents were approximated to a distance
+  where they shrink to nothing; they are now approximated until they leave the rounds' tangent
+  planes by less than 0.1°. A box keeps its spherical corners. Measured on one machine, an
+  oblique prism rounded at r 2 on its 8 upper edges: G1 3.43° → 0.006° (10 → 19 ms), G2 14.4° → 0.10°
+  (15 → 21 ms), G3 19.5° → 0.10° (32 → 79 ms); a box 40 × 30 × 20 rounded at r 3 on every edge
+  G1 12.2 → 14 ms, G2 17.3 → 19.5 ms, G3 21.5 → 24 ms.
+
 ## [0.1.19] - 2026-12-07
 
 Based on NVIDIA usd-brep 1.0.2.
