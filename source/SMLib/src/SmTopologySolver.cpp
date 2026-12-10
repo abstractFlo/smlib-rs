@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmTopologySolver.cpp
@@ -21,6 +22,10 @@
 #include <SmGeomUtility.h>
 #include <SmGraphicsExtern.h>
 #include <SmAssertArray.h>
+#include <SmFace.h>
+#include <SmEdge.h>
+#include <SmEdgeuse.h>
+#include <SmBSplineCurve.h>
 
 /****************************************************************
 PURPOSE: This is an interface to get cached silhouettes 
@@ -1388,6 +1393,134 @@ SmStatus SmTLSEdgeEdge::SolveIt
 } // end SmTLSEdgeEdge::SolveIt
 
 /*******************************************************************//**
+PURPOSE: Static helper: whether two curves are the same curve, made of
+   the same knots and control points.
+***********************************************************************/
+static SmBoolean sm_AreSameBSplineCurves
+  (const SmBSplineCurve & crCurve1,   // in : first curve
+   const SmBSplineCurve & crCurve2)   // in : second curve
+{
+  if (   &crCurve1 == &crCurve2)
+    { return TRUE; }
+  if (   crCurve1.GetType()                != crCurve2.GetType()
+      || crCurve1.GetDegree()              != crCurve2.GetDegree()
+      || crCurve1.GetNumberControlPoints() != crCurve2.GetNumberControlPoints()
+      || crCurve1.IsRational()             != crCurve2.IsRational())
+    { return FALSE; }
+  SmTArray<double>    sKnots1, sKnots2, sWeights1, sWeights2;
+  SmTArray<SmPoint3d> sPoints1, sPoints2;
+  if (   crCurve1.GetKnotsAll(sKnots1) != SM_SUCCESS || crCurve2.GetKnotsAll(sKnots2) != SM_SUCCESS
+      || crCurve1.GetControlPolygon(sPoints1, sWeights1) != SM_SUCCESS
+      || crCurve2.GetControlPolygon(sPoints2, sWeights2) != SM_SUCCESS
+      || sKnots1.GetSize()   != sKnots2.GetSize()
+      || sPoints1.GetSize()  != sPoints2.GetSize()
+      || sWeights1.GetSize() != sWeights2.GetSize())
+    { return FALSE; }
+  for (ULONG ii=0; ii<sKnots1.GetSize(); ii++)
+    { if (sKnots1[ii] != sKnots2[ii]) { return FALSE; } }
+  for (ULONG ii=0; ii<sPoints1.GetSize(); ii++)
+    {
+      if (   sPoints1[ii].x != sPoints2[ii].x
+          || sPoints1[ii].y != sPoints2[ii].y
+          || sPoints1[ii].z != sPoints2[ii].z)
+        { return FALSE; }
+    }
+  for (ULONG ii=0; ii<sWeights1.GetSize(); ii++)
+    { if (sWeights1[ii] != sWeights2[ii]) { return FALSE; } }
+  return TRUE;
+} // end sm_AreSameBSplineCurves
+
+/*******************************************************************//**
+PURPOSE: Static helper: the intersection of a curve with a face it bounds,
+   where the curve is the curve of one of the face's edges.
+
+NOTES: Added in smlib-rs. The curve lies on the surface along the edge's
+   UV trim curve: the solution is that range, as GlobalCurveIntersect
+   gives it for a curve found coincident with the surface, with the
+   largest distance between the two at sample points as its value. Only
+   for an edge with one edgeuse on the face and its UV trim curve, over
+   the edge's interval; FALSE leaves the curve to GlobalCurveIntersect.
+***********************************************************************/
+static SmBoolean sm_IntersectCurveOfFaceEdge
+  (const SmFace     * pFace,         // in : face to intersect
+   const SmSurface  * pSurface,      // in : surface of pFace
+   const SmCurve    & crCurve,       // in : curve to intersect
+   const SmExtent1d & crInterval,    // in : interval of crCurve to intersect
+   double             dTolerance,    // in : 3D distance tolerance of the intersection
+   SmSolutionArray  & rSolutions)    // out: the one range solution
+{
+  const SmBSplineCurve * pCurve = SM_CAST_PTR(SmBSplineCurve, &crCurve);
+  if (pCurve == NULL || pCurve->GetDegree() < 2)
+    { return FALSE; }
+  SM_PTR_ARRAY(sEdges,SmEdge,32);
+  SM_PTR_ARRAY(sEdgeuses,SmEdgeuse,8);
+  pFace->GetEdges(sEdges);
+  for (ULONG ii=0; ii<sEdges.GetSize(); ii++)
+    {
+      const SmEdge         * pEdge      = sEdges[ii];
+      const SmBSplineCurve * pEdgeCurve = SM_CAST_PTR(SmBSplineCurve, pEdge->GetCurve());
+      SmExtent1d             sEdgeIvl   = pEdge->GetInterval();
+      if (   pEdgeCurve == NULL
+          || !SM_ARE_SAME(sEdgeIvl.GetMin(), crInterval.GetMin())
+          || !SM_ARE_SAME(sEdgeIvl.GetMax(), crInterval.GetMax())
+          || !sm_AreSameBSplineCurves(*pCurve, *pEdgeCurve))
+        { continue; }
+      pEdge->GetEdgeuses(sEdgeuses);
+      SmEdgeuse * pOnFace = NULL;
+      ULONG       lOnFace = 0;
+      for (ULONG jj=0; jj<sEdgeuses.GetSize(); jj++)
+        {
+          if (sEdgeuses[jj]->GetFace() != pFace) { continue; }
+          lOnFace++;
+          if (pOnFace == NULL || pOnFace->GetUVTrimCurve() == NULL) { pOnFace = sEdgeuses[jj]; }
+        }
+      SmBSplineCurve * pUVCurve = NULL;
+      if (lOnFace == 2)
+        { pOnFace->GetOrCreateUVTrimCurve(pUVCurve); }
+      SmExtent1d sUVIvl = pUVCurve ? pUVCurve->GetNaturalInterval() : SmExtent1d();
+      if (   lOnFace != 2 || pUVCurve == NULL
+          || !SM_ARE_SAME(sUVIvl.GetMin(), crInterval.GetMin())
+          || !SM_ARE_SAME(sUVIvl.GetMax(), crInterval.GetMax()))
+        { return FALSE; }
+      const ULONG lSamples = 8 * (pCurve->GetNumberControlPoints() + 1);
+      double      dDist    = 0.0;
+      for (ULONG kk=0; kk<=lSamples; kk++)
+        {
+          double    dT = crInterval.Evaluate((double)kk / lSamples);
+          SmPoint3d sOnCurve, sUV, sOnSurface;
+          if (   crCurve.EvaluatePoint(dT, sOnCurve) != SM_SUCCESS
+              || pUVCurve->EvaluatePoint(dT, sUV) != SM_SUCCESS
+              || pSurface->EvaluatePoint(SmPoint2d(sUV.x, sUV.y), sOnSurface) != SM_SUCCESS)
+            { return FALSE; }
+          dDist = smos_Max(dDist, sOnCurve.DistanceBetween(sOnSurface));
+        }
+      if (dDist > dTolerance)
+        { return FALSE; }
+      SmSolution sSol;
+      sSol.m_lNumVariables = 3;
+      sSol.m_eSolutionType = SM_ST_RANGE_OF_VALUES;
+      sSol.m_lNumObjects   = 2;
+      sSol.m_apObjects[0]  = (SmObject *)&crCurve;
+      sSol.m_apObjects[1]  = (SmObject *)pSurface;
+      SmPoint3d sUV;
+      if (pUVCurve->EvaluatePoint(crInterval.GetMin(), sUV) != SM_SUCCESS) { return FALSE; }
+      sSol.m_vStart.m_dSolutionValue = dDist;
+      sSol.m_vStart[0]               = crInterval.GetMin();
+      sSol.m_vStart[1]               = sUV.x;
+      sSol.m_vStart[2]               = sUV.y;
+      if (pUVCurve->EvaluatePoint(crInterval.GetMax(), sUV) != SM_SUCCESS) { return FALSE; }
+      sSol.m_vEnd.m_dSolutionValue = dDist;
+      sSol.m_vEnd[0]               = crInterval.GetMax();
+      sSol.m_vEnd[1]               = sUV.x;
+      sSol.m_vEnd[2]               = sUV.y;
+      rSolutions.ReSet();
+      rSolutions.Add(sSol);
+      return TRUE;
+    }
+  return FALSE;
+} // end sm_IntersectCurveOfFaceEdge
+
+/*******************************************************************//**
 PURPOSE: Do local solve between Curve and a face. Place solutions
             into m_rTopologySolver.m_pSolutions.
 
@@ -1558,10 +1691,14 @@ static ULONG lDebugCount = 0 ;
           if (m_rTopologySolver.m_eSolverOperation == SM_SO_INTERSECT) 
             {
               // pass call to global surface/curve intersector
-              SER(pFace->GetSurface()->GlobalCurveIntersect(pFace->GetUVDomain(),
-                     *m_pCurve,m_vInterval,
-                     m_rTopologySolver.m_d3dTolerance + pFace->GetTolerance(),
-                     sSolutions));
+              if (!sm_IntersectCurveOfFaceEdge(pFace, pFace->GetSurface(), *m_pCurve, m_vInterval,
+                                               m_rTopologySolver.m_d3dTolerance + pFace->GetTolerance(), sSolutions))
+                {
+                  SER(pFace->GetSurface()->GlobalCurveIntersect(pFace->GetUVDomain(),
+                         *m_pCurve,m_vInterval,
+                         m_rTopologySolver.m_d3dTolerance + pFace->GetTolerance(),
+                         sSolutions));
+                }
             }
           else // for all nonIntersection operations
             {
