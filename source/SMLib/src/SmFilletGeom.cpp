@@ -3623,28 +3623,22 @@ SmStatus SmFilletVertex::CalcSetBackVert()
   SmEdgeuse * pEU = pFilSolver->GetEdgeuse(0);
   SmEdge * pE = pEU->GetEdge();
   SmCurve * pCurve = pE->GetCurve(); NER(pCurve);
-  SmExtent1d sIvl = pCurve->GetNaturalInterval();
+  // smlib-rs: walk dSetBackDist from the end of the edge at the filleted vertex, found by where
+  // the ends lie: the edge's curve may run either way and reach past the edge
+  SmExtent1d sIvl = pE->GetInterval();
+  SmPoint3d sIvlStart, sIvlEnd;
+  SER( pCurve->EvaluatePoint( sIvl.GetMin(), sIvlStart ));
+  SER( pCurve->EvaluatePoint( sIvl.GetMax(), sIvlEnd ));
+  const SmPoint3d sVertexPnt = cpVertex->GetPoint();
+  const SmBoolean bFromStart = sIvlStart.DistanceBetweenSquared( sVertexPnt )
+                            <= sIvlEnd.DistanceBetweenSquared( sVertexPnt );
   double dEndParam = SM_BIG_DOUBLE;
   SmVector3d sPV[2];
-  // Walk along the curve for dSetBackDist
-  if (pE->GetVertex() == cpVertex) {
-      double dStartParam = sIvl.GetMin();
-      SER( pCurve->FindParameterAtArcLength(
-              dStartParam, dSetBackDist, dEndParam ));
-      SER( pCurve->Evaluate( dEndParam, 1, TRUE, sPV ));
-  }
-  else {
-      const SmContext & crContext = m_cpCorner->GetContext();
-      SmCurve * pNewCurve = NULL;
-      SER(pCurve->Copy( crContext, pNewCurve ));
-      SmObjDelete sDelete( pNewCurve );
-      SmExtent1d sNewIvl;
-      SER( pNewCurve->ReverseParameterization( sIvl, sNewIvl ));
-      double dStartParam = sNewIvl.GetMin();
-      SER( pNewCurve->FindParameterAtArcLength(
-              dStartParam, dSetBackDist, dEndParam ));
-      SER( pNewCurve->Evaluate( dEndParam, 1, TRUE, sPV ));
-  }
+  SER( pCurve->FindParameterAtArcLength(
+          bFromStart ? sIvl.GetMin() : sIvl.GetMax(),
+          bFromStart ? dSetBackDist : -dSetBackDist,
+          dEndParam ));
+  SER( pCurve->Evaluate( dEndParam, 1, TRUE, sPV ));
   SmPoint3d sPlaneOrig = sPV[0];
   SmVector3d sPlaneNormal = sPV[1];
 

@@ -8,6 +8,20 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+### Added
+
+- `Brep::fillet_edges_setback` (`SmApiFilletEdgesSetback`, new in SM_API): rounds as
+  `fillet_edges` does, every corner where three or more of the rounds meet set back: its patch
+  starts the setback along each edge from the vertex, a larger and smoother corner. It must reach
+  past where the rounds' rails would cross (more than the radius at a right angle) and leave some
+  of each edge between the setbacks of its two ends; else it fails and the body is unchanged.
+
+### Fixed
+
+- A round's corner patch with five or more sides (a set-back corner, for one) is tangent to the
+  rounds along its whole border; it used to kink by up to about 5° between the ends of a round's
+  cross-section.
+
 ## [0.1.19] - 2026-12-07
 
 Based on NVIDIA usd-brep 1.0.2.

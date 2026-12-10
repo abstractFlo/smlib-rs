@@ -163,6 +163,7 @@ int cs_merge_breps(CsBrep* const* breps, size_t count, int operation, CsBrep** r
 /* ---- rounds and shells ---- */
 int cs_fillet_edges(CsBrep* brep, CsEdge* const* edges, size_t count, double radius, uint32_t cross_section, uint32_t continuity, double thumbweight);
 int cs_fillet_edges_rolled(CsBrep* brep, CsEdge* const* edges, size_t count, double radius, uint32_t cross_section, uint32_t continuity, double thumbweight);
+int cs_fillet_edges_setback(CsBrep* brep, CsEdge* const* edges, size_t count, double radius, uint32_t cross_section, uint32_t continuity, double thumbweight, double setback);
 int cs_fillet_edges_per_edge(CsBrep* brep, CsEdge* const* edges, size_t count, const double* radii, const int32_t* cross_sections, uint32_t continuity, double thumbweight);
 int cs_variable_radius_fillet(CsBrep* brep, CsEdge* const* edges, size_t count, double start_radius, double end_radius, uint32_t cross_section, uint32_t continuity);
 int cs_chamfer_two_distances(CsBrep* brep, CsEdge* const* edges, CsFace* const* reference_faces, size_t count, const double* first, const double* second);

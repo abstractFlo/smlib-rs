@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmBSplineSurfaceNLib.cpp 
@@ -2969,6 +2970,25 @@ static SmStatus sm_CreateNonRationalCurve
 
 } // end sm_CreateNonRationalCurve 
 
+
+// smlib-rs: crCrossTangent turned along the neighbouring boundary (tangent crNeighbourTangent), keeping
+// its length and side; left as it is where the boundaries meet nearly straight.
+static SmVector3d sm_AlongNeighbourBoundary(const SmVector3d & crCrossTangent,
+                                            const SmVector3d & crNeighbourTangent,
+                                            const SmVector3d & crBoundaryTangent)
+{
+  const double dLength    = crCrossTangent.Length() ;
+  const double dNeighbour = crNeighbourTangent.Length() ;
+  const double dBoundary  = crBoundaryTangent.Length() ;
+  if (dLength < SM_EFF_ZERO || dNeighbour < SM_EFF_ZERO || dBoundary < SM_EFF_ZERO)
+    return crCrossTangent ;
+  const double dStraight = smos_Fabs(crNeighbourTangent.Dot(crBoundaryTangent)) / (dNeighbour * dBoundary) ;
+  if (dStraight > 0.985) // within 10 degrees of straight
+    return crCrossTangent ;
+  const double dSide = crNeighbourTangent.Dot(crCrossTangent) < 0.0 ? -1.0 : 1.0 ;
+  return crNeighbourTangent * (dSide * dLength / dNeighbour) ;
+}
+
 /*******************************************************************//**
 PURPOSE: Create a corner blend surface given this ordered and oriented
     set of 3D curves and a set of associated UV curves and Surfaces to define
@@ -3570,6 +3590,11 @@ SmBoolean bDebugMe = FALSE ;
       // get the desired tangentField endTangent vecs
       SmVector3d sStartTF = (sPrevEndCrossTang + sCurrStartCrossTang) / 2.0 ;
       SmVector3d sEndTF   = (sCurrEndCrossTang + sNextStartCrossTang) / 2.0 ;
+      // smlib-rs: N_FillNSidedHole asks each cross-derivative to end along the neighbouring boundary;
+      // the mean of the two cross-tangents is not, and the Coons sub-patches then leave the boundary's
+      // tangent plane between its ends (a kink of some degrees along a fillet's cross-section)
+      sStartTF = sm_AlongNeighbourBoundary( sStartTF, sPrevEndPV[1], sCurrStartPV[1] ) ;
+      sEndTF   = sm_AlongNeighbourBoundary( sEndTF,   sNextStartPV[1], sCurrEndPV[1] ) ;
 
       // build a tangent field (derived from SmCrvOnSurf) for this boundary from its surface and given UVTrimCurve 
       SmTangentField * pTF = new(crContext) SmTangentField          
