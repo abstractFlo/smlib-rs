@@ -1098,6 +1098,162 @@ static void sm_OrderEdgeusesByBrep
 } // end sm_OrderEdgeusesByBrep
 
 /*******************************************************************//**
+PURPOSE: Static helper: give the edgeuses of a face made from lifted UV
+   curves those UV curves as their UV trim curves.
+
+NOTES: A candidate goes to an edgeuse whose edge has the candidate's
+   interval and runs through the surface's points at its start, middle
+   and end; it is taken out of rCandidates. Seams, whose two edgeuses are
+   on the face, are left to be dropped.
+***********************************************************************/
+static void sm_SetLiftedUVTrimCurves
+  (const SmFace              * pFace,        // in : face made from the lifts of rCandidates
+   SmTArray<SmBSplineCurve*> & rCandidates)  // i/o: UV curves; the ones taken set to NULL
+{
+  const SmSurface * pSurface = pFace->GetSurface();
+  SM_PTR_ARRAY(sLoopuses,SmLoopuse,32);
+  SM_PTR_ARRAY(sEdgeuses,SmEdgeuse,64);
+  pFace->GetUpwardLoopuses(sLoopuses);
+  for (ULONG ii=0; ii<sLoopuses.GetSize(); ii++)
+    {
+      sLoopuses[ii]->GetEdgeuses(sEdgeuses);
+      for (ULONG jj=0; jj<sEdgeuses.GetSize(); jj++)
+        {
+          SmEdgeuse * pEU    = sEdgeuses[jj];
+          SmEdgeuse * pOther = pEU->GetRadial();
+          SmEdge    * pEdge  = pEU->GetEdge();
+          if (   pEU->GetUVTrimCurve() != NULL
+              || pEdge == NULL || pEdge->GetCurve() == NULL
+              || (pOther != NULL && pOther != pEU && pOther != pEU->GetMate() && pOther->GetFace() == pFace))
+            { continue; }
+          SmExtent1d sIvl = pEdge->GetInterval();
+          double     dTol = pEdge->GetTolerance();
+          double     adT[3] = { sIvl.GetMin(), sIvl.Evaluate(0.5), sIvl.GetMax() };
+          SmPoint3d  asEdgePoints[3];
+          SmBoolean  bEvaluated = TRUE;
+          for (ULONG kk=0; kk<3; kk++)
+            { bEvaluated = bEvaluated && pEdge->GetCurve()->EvaluatePoint(adT[kk], asEdgePoints[kk]) == SM_SUCCESS; }
+          if (!bEvaluated) { continue; }
+          for (ULONG kk=0; kk<rCandidates.GetSize(); kk++)
+            {
+              SmBSplineCurve * pUVCurve = rCandidates[kk];
+              if (pUVCurve == NULL) { continue; }
+              SmExtent1d sUVIvl = pUVCurve->GetNaturalInterval();
+              double     dParamTol = SM_EFF_ZERO * (1.0 + smos_Fabs(sIvl.GetMin()) + smos_Fabs(sIvl.GetMax()));
+              if (   smos_Fabs(sUVIvl.GetMin() - sIvl.GetMin()) > dParamTol
+                  || smos_Fabs(sUVIvl.GetMax() - sIvl.GetMax()) > dParamTol)
+                { continue; }
+              SmBoolean bOnEdge = TRUE;
+              for (ULONG ll=0; ll<3 && bOnEdge; ll++)
+                {
+                  SmPoint3d sUV, sOnSurface;
+                  bOnEdge =    pUVCurve->EvaluatePoint(adT[ll], sUV) == SM_SUCCESS
+                            && pSurface->EvaluatePoint(SmPoint2d(sUV.x, sUV.y), sOnSurface) == SM_SUCCESS
+                            && sOnSurface.DistanceBetween(asEdgePoints[ll]) <= dTol;
+                }
+              if (!bOnEdge) { continue; }
+              pEU->SetUVTrimCurve(pUVCurve, 0.0, TRUE);
+              rCandidates[kk] = NULL;
+              break;
+            }
+        }
+    }
+} // end sm_SetLiftedUVTrimCurves
+
+/*******************************************************************//**
+PURPOSE: Static helper: the box of the UV trim curves of a face, as
+   SmFace::CalculateUVDomainFromUVTrimCurves gives it unlimited.
+
+NOTES: FALSE when an edgeuse of the face has no UV trim curve.
+***********************************************************************/
+static SmBoolean sm_UVTrimCurvesBox
+  (const SmFace * pFace,   // in : face whose trim curves to bound
+   SmExtent2d   & rBox)    // out: union of the boxes of its UV trim curves
+{
+  SM_PTR_ARRAY(sLoopuses,SmLoopuse,32);
+  SM_PTR_ARRAY(sEdgeuses,SmEdgeuse,64);
+  pFace->GetUpwardLoopuses(sLoopuses);
+  SmBoolean bBoxSet = FALSE;
+  for (ULONG ii=0; ii<sLoopuses.GetSize(); ii++)
+    {
+      sLoopuses[ii]->GetEdgeuses(sEdgeuses);
+      for (ULONG jj=0; jj<sEdgeuses.GetSize(); jj++)
+        {
+          SmBSplineCurve * pUVCurve = sEdgeuses[jj]->GetUVTrimCurve();
+          SmExtent3d       sCurveBox;
+          if (   pUVCurve == NULL
+              || pUVCurve->CalculateBoundingBox(pUVCurve->GetNaturalInterval(),&sCurveBox) != SM_SUCCESS)
+            { return FALSE; }
+          SmExtent2d sUVCurveBox(sCurveBox);
+          if (bBoxSet) { rBox.Union(sUVCurveBox, rBox); }
+          else         { rBox = sUVCurveBox; bBoxSet = TRUE; }
+        }
+    }
+  return bBoxSet;
+} // end sm_UVTrimCurvesBox
+
+/*******************************************************************//**
+PURPOSE: Static helper: put a face on another surface that has the same
+   parameters over the face's trim curves, keeping its UV trim curves.
+
+NOTES: SmBrep::ReplaceSurface drops them, to be made again by dropping
+   the edges' curves onto the new surface.
+***********************************************************************/
+static SmStatus sm_ReplaceSurfaceKeepingUVTrimCurves
+  (SmBrep    * pBrep,      // in : brep of the face
+   SmFace    * pFace,      // in : face to put on pSurface
+   SmSurface * pSurface)   // in : surface for the face
+{
+  SM_PTR_ARRAY(sLoopuses,SmLoopuse,32);
+  SM_PTR_ARRAY(sEdgeuses,SmEdgeuse,64);
+  SmTArray<SmEdgeuse*>      sKeptEdgeuses;
+  SmTArray<SmBSplineCurve*> sKeptCurves;
+  pFace->GetUpwardLoopuses(sLoopuses);
+  for (ULONG ii=0; ii<sLoopuses.GetSize(); ii++)
+    {
+      sLoopuses[ii]->GetEdgeuses(sEdgeuses);
+      for (ULONG jj=0; jj<sEdgeuses.GetSize(); jj++)
+        {
+          SmBSplineCurve * pUVCurve = sEdgeuses[jj]->GetUVTrimCurve();
+          if (pUVCurve == NULL) { continue; }
+          sKeptEdgeuses.Add(sEdgeuses[jj]);
+          sKeptCurves.Add(pUVCurve);
+          sEdgeuses[jj]->SetUVTrimCurve(NULL, 0.0, FALSE);
+        }
+    }
+  SmStatus eStat = pBrep->ReplaceSurface(pFace,pSurface,UNSURE, NULL, FALSE);
+  for (ULONG ii=0; ii<sKeptEdgeuses.GetSize(); ii++)
+    { sKeptEdgeuses[ii]->SetUVTrimCurve(sKeptCurves[ii], 0.0, TRUE); }
+  return eStat;
+} // end sm_ReplaceSurfaceKeepingUVTrimCurves
+
+/*******************************************************************//**
+PURPOSE: Static helper: whether an extended surface is its base surface
+   over the base's domain, with the same parameters.
+
+NOTES: Checked at the corners and the middle of the domain.
+***********************************************************************/
+static SmBoolean sm_ExtensionKeepsParameters
+  (const SmSurface  * pBase,      // in : surface that was extended
+   const SmSurface  * pExtended,  // in : its extension
+   const SmExtent2d & crDomain,   // in : domain of pBase
+   double             dTol)       // in : largest distance between the two at one parameter
+{
+  for (ULONG ii=0; ii<5; ii++)
+    {
+      double    dU = ii == 4 ? 0.5 : (double)(ii % 2);
+      double    dV = ii == 4 ? 0.5 : (double)(ii / 2);
+      SmPoint2d sUV(crDomain.GetUInterval().Evaluate(dU), crDomain.GetVInterval().Evaluate(dV));
+      SmPoint3d sBasePoint, sExtendedPoint;
+      if (   pBase    ->EvaluatePoint(sUV,sBasePoint)     != SM_SUCCESS
+          || pExtended->EvaluatePoint(sUV,sExtendedPoint) != SM_SUCCESS
+          || sBasePoint.DistanceBetween(sExtendedPoint) > dTol)
+        { return FALSE; }
+    }
+  return TRUE;
+} // end sm_ExtensionKeepsParameters
+
+/*******************************************************************//**
 PURPOSE: This is the main top level method to offset a solid brep
     that extends convex edges instead of making rounded fillets.
 
@@ -1676,13 +1832,35 @@ SmBoolean bDebugMe2 = FALSE;
        SmExtent2d  sExtDomain;
        SmExtent2d  sTrimDomain;
 
+       // trim curves reach the domain's boundary only as closely as the intersections that trimmed
+       // them: a face over it by that much stays on its surface
+       double dContainedTol = smos_Max(SM_EFF_ZERO, 1.0e-9 * smos_Max(sCurrDomain.GetUInterval().GetLength(),
+                                                                       sCurrDomain.GetVInterval().GetLength()));
+
        // Fetch or create Original Surf extension
        SER(GetCreateExtendedSurface( pOrigSurf, sExtDomain, pExtSurf ));
 
        // Temporarily change Face to use the Surface extensions.  Without the extension,  
        // CalculateUVDomainFromUVTrimCurves() has problems with uv points outside the domain.
        // Use SmBrep::ReplaceSurface to properly handle composite surfaces
-       SER(m_pOffsetBrep->ReplaceSurface(pF,pExtSurf,UNSURE, NULL, FALSE));
+       // An extension with the surface's parameters over the face's domain takes the face's UV trim
+       // curves as they are, and they stay valid when the face goes back to its surface.
+       SmBoolean bKeepUVTrimCurves = sm_ExtensionKeepsParameters(pOrigSurf, pExtSurf, sCurrDomain,
+                                                                 m_rGeometryCreation.GetThisApproxTol3d() / 100.0);
+
+       // Every edgeuse with its UV trim curve, all within the surface's domain: the face stays as it is.
+       if (   bKeepUVTrimCurves
+           && sOldDomain.AreEqual(sCurrDomain, SM_EFF_ZERO)
+           && sm_UVTrimCurvesBox(pF, sTrimDomain)
+           && sTrimDomain.IsContainedBy(sCurrDomain, dContainedTol))
+         {
+           // Note: this leaves a stale pointer in m_vSurfExtSurf table.
+           SM_ASSERT(pExtSurf != NULL) ; delete pExtSurf ; pExtSurf = NULL ;
+           continue;
+         }
+
+       if (bKeepUVTrimCurves) { SER(sm_ReplaceSurfaceKeepingUVTrimCurves(m_pOffsetBrep,pF,pExtSurf)); }
+       else                   { SER(m_pOffsetBrep->ReplaceSurface(pF,pExtSurf,UNSURE, NULL, FALSE)); }
 
        // pF->SetUVDomain(sExtDomain) ;
        // pF->SetSurface(pExtSurf) ;
@@ -1693,10 +1871,11 @@ SmBoolean bDebugMe2 = FALSE;
        // next: pick the surface and domain size for pF, delete the unused surface
 
        // When TrimDomain is smaller than CurrDomain - face uses Curr Surface
-       if(sTrimDomain.IsContainedBy(sCurrDomain, SM_EFF_ZERO))
+       if(sTrimDomain.IsContainedBy(sCurrDomain, dContainedTol))
          {
            // Restore Face's original Surface and domain.
-           SER(m_pOffsetBrep->ReplaceSurface(pF,pOrigSurf,UNSURE, NULL, FALSE));
+           if (bKeepUVTrimCurves) { SER(sm_ReplaceSurfaceKeepingUVTrimCurves(m_pOffsetBrep,pF,pOrigSurf)); }
+           else                   { SER(m_pOffsetBrep->ReplaceSurface(pF,pOrigSurf,UNSURE, NULL, FALSE)); }
            // pF->SetUVDomain(sOldDomain);
            // pF->SetSurface(pOrigSurf);
 
@@ -1704,7 +1883,7 @@ SmBoolean bDebugMe2 = FALSE;
            SM_ASSERT(pExtSurf != NULL) ; delete pExtSurf ; pExtSurf = NULL ;
          }
        // when TrimDomain is bigger than CurrDomain and smaller than ExtDomain - Face uses Extended surface
-       else if(   !sTrimDomain.IsContainedBy(sCurrDomain, SM_EFF_ZERO)
+       else if(   !sTrimDomain.IsContainedBy(sCurrDomain, dContainedTol)
                &&  sTrimDomain.IsContainedBy(sExtDomain, SM_EFF_ZERO))
          {
            // Set Face to use extended Surf and Domain
@@ -3776,6 +3955,20 @@ static ULONG lDebugCount = 0 ;
           SmShell  *pNewShell = NULL;
           SmFace   *pNewFace = NULL;
 
+          // MakeFaceWithCurves lifts the UV curves onto pOffsetSurf, which has the face's parameters,
+          // and deletes them: copies become the new face's UV trim curves instead of drops of the lifts
+          SmTArray<SmBSplineCurve*>     sLiftedUVCurves;
+          SmObjsDelete<SmBSplineCurve*> sCleanLiftedUV(&sLiftedUVCurves);
+          if (p3DCurves == NULL)
+            {
+              for (ULONG iCurve=0; iCurve<sUVCurves.GetSize(); iCurve++)
+                {
+                  SmBSplineCurve * pCopy = NULL;
+                  if (sUVCurves[iCurve] != NULL) { SER(sUVCurves[iCurve]->Copy(*cpContext, pCopy)); }
+                  sLiftedUVCurves.Add(pCopy);
+                }
+            }
+
           // for plane surfaces p3DCurves are already computed
           // for other surfaces p3DCurves is NULL forcing the call to compute the
           //     offset edges by projecting the UVTrimCurves through the offset surface
@@ -3794,6 +3987,8 @@ static ULONG lDebugCount = 0 ;
           {
 
             NER( pNewFace );
+
+            sm_SetLiftedUVTrimCurves(pNewFace, sLiftedUVCurves);
 
             pFU->GetFace()->Notify( SM_NO_COPY, pNewFace, SM_NO_GET_BREP( pNewFace ), SM_NO_GET_BREP( pFU->GetFace() ) );
 

@@ -59,6 +59,13 @@ NVIDIA's its SMLib is based on.
   after): a box 80 × 50 × 30 hollowed to a 2 mm wall 5.2 → 1.6 ms, the box with its upright edges
   rounded 54 → 38–46 ms, a plate with a boss 21 → 17 ms, a cylinder 19.4 → 17.6 ms; a box rounded
   on every edge stays at about 96 ms. In cadler the hollowed box's run 6.5 → 3.0 ms.
+- `Brep::shell` takes less time on rounded and curved bodies, with the same results: a face whose
+  surface keeps its parameters where it is extended keeps its trim curves instead of having them
+  worked out again, and is left on its surface where they lie on it; the faces moved by the offset
+  take the trim curves they were made from. Measured on one machine (median of 4 alternating rounds
+  of 21 runs, before → after), hollowed to a 2 mm wall: a box 80 × 50 × 30 rounded on every edge
+  84.8 → 69.6 ms, the box with its upright edges rounded 35.3 → 29.7 ms, a cylinder 15.4 →
+  12.8 ms, a cone 21.9 → 20.0 ms, a plate with a boss 15.8 → 14.2 ms.
 
 ## [0.1.19] - 2026-12-07
 

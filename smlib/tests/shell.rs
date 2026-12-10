@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies hollowed (`Brep::shell`): where planar faces meet, the extended planes stay planes and
-//! meet in lines; the walls come out where the formulas put them.
+//! meet in lines, and rounds keep their trim curves; the walls come out where the formulas put
+//! them.
 
 use smlib::*;
 
@@ -57,4 +58,31 @@ fn a_box_with_rounded_upright_edges_hollowed() {
     let rounded_rectangle = |width: f64, depth: f64, radius: f64| width * depth - (4.0 - PI) * radius * radius;
     let expected = rounded_rectangle(80.0, 50.0, 8.0) * 30.0 - rounded_rectangle(76.0, 46.0, 6.0) * 28.0;
     assert_close(cup.volume(1e-9).unwrap(), expected, "volume");
+}
+
+#[test]
+fn a_box_rounded_on_every_edge_hollowed() {
+    thread::start();
+    let mut body = create_box([-40.0, -25.0, 0.0], 80.0, 50.0, 30.0).unwrap();
+    let all: Vec<EdgeHandle> = body.edges().iter().map(|edge| edge.handle()).collect();
+    body.fillet_edges(&all, 5.0, CrossSection::Circular, 1, 1.0).unwrap();
+    let solid = body.volume(1e-9).unwrap();
+    let cup = body.shell(-2.0, true, true, true, &faces_at(&body, 30.0)).unwrap();
+    assert!(cup.is_manifold_solid());
+    assert_eq!(cup.face_count(), 54);
+    assert_eq!(cup.edges().len(), 100);
+    assert!(cup.faces().iter().all(|face| face.surface().analytic().is_some()));
+    let volume = cup.volume(1e-9).unwrap();
+    assert!(volume > 0.0 && volume < solid, "volume {volume} of a cup cut from {solid}");
+}
+
+#[test]
+fn a_cylinder_hollowed_open_at_the_top() {
+    thread::start();
+    let body = create_cylinder([0.0, 0.0, 0.0], 20.0, 40.0).unwrap();
+    let cup = body.shell(-2.0, true, true, true, &faces_at(&body, 40.0)).unwrap();
+    assert!(cup.is_manifold_solid());
+    assert_eq!(cup.face_count(), 5);
+    assert_eq!(cup.edges().len(), 6);
+    assert_close(cup.volume(1e-9).unwrap(), PI * (20.0 * 20.0 * 40.0 - 18.0 * 18.0 * 38.0), "volume");
 }
