@@ -16,16 +16,18 @@ pub(super) enum Chart<'body> {
     /// the shape's own parameters
     Own(Analytic),
     /// (x, y) / (radius + z) of the sphere's points in a frame at its centre: the frame's z axis
-    /// the middle of the face, the point the sphere is seen from at -z, outside the face
-    Stereographic { frame: Frame, radius: f64 },
+    /// the middle of the face, the point the sphere is seen from at -z, outside the face; for a
+    /// whole sphere (`whole`) the sphere's own frame, the face meshed in two halves
+    Stereographic { frame: Frame, radius: f64, whole: bool },
     /// a free-form surface in SMLib's parameters
     Free(FreeForm<'body>),
 }
 
 /// A free-form surface as the mesher lays it out: SMLib's parameters, u and v swapped where only v
-/// goes round (the mesher winds round u), its domain and periods (0 where it does not go round),
-/// about how long a unit of each parameter is in space across the face, and at most how far, in
-/// angle, its normal turns along a unit of each.
+/// goes round (the mesher winds round u) or where a line of u shrinks to a point (the mesher's poles
+/// lie where v ends), its domain and periods (0 where it does not go round), about how long a unit
+/// of each parameter is in space across the face, at most how far, in angle, its normal turns
+/// along a unit of each, and the points the lines at the low and the high end of v shrink to.
 #[derive(Clone, Copy)]
 pub(super) struct FreeForm<'body> {
     surface: Surface<'body>,
@@ -35,13 +37,14 @@ pub(super) struct FreeForm<'body> {
     periods: [f64; 2],
     lengths: [f64; 2],
     turning: [f64; 2],
+    poles: [Option<Point>; 2],
 }
 
 impl std::fmt::Debug for Chart<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Chart::Own(shape) => write!(formatter, "{shape:?}"),
-            Chart::Stereographic { frame, radius } => write!(formatter, "sphere at {:?} of radius {radius}", frame.origin),
+            Chart::Stereographic { frame, radius, .. } => write!(formatter, "sphere at {:?} of radius {radius}", frame.origin),
             Chart::Free(free) => write!(formatter, "free-form {:?} over {:?} to {:?}", free.surface.kind(), free.low, free.high),
         }
     }
@@ -55,14 +58,30 @@ const NEWTON_STEPS: usize = 12;
 
 impl<'body> FreeForm<'body> {
     fn new(face: &Face<'body>) -> Option<FreeForm<'body>> {
+        let (in_u, in_v) = face.surface().is_periodic();
+        let free = FreeForm::laid_out(face, in_v && !in_u)?;
+        // a side that shrinks to a point (a pole: a surface turned round an axis it touches, a patch
+        // with three corners) is laid out as a line of u, the mesher's poles lying where v ends
+        let shrunk = |free: &FreeForm, axis: usize| [free.shrinks_to(axis, free.low[axis]), free.shrinks_to(axis, free.high[axis])];
+        let mut free = if shrunk(&free, 0).contains(&true) && free.periods == [0.0; 2] { FreeForm::laid_out(face, !free.swapped)? } else { free };
+        if shrunk(&free, 0).contains(&true) {
+            return trace("a free-form face with sides across both parameters that shrink to points");
+        }
+        let middle = 0.5 * (free.low[0] + free.high[0]);
+        let ends = shrunk(&free, 1);
+        free.poles = [0, 1].map(|end| ends[end].then(|| free.point([middle, [free.low[1], free.high[1]][end]])));
+        Some(free)
+    }
+
+    /// The surface laid out in SMLib's parameters or, `swapped`, in v and u.
+    fn laid_out(face: &Face<'body>, swapped: bool) -> Option<FreeForm<'body>> {
         let surface = face.surface();
         let (low, high) = surface.uv_domain();
         let (in_u, in_v) = surface.is_periodic();
-        let swapped = in_v && !in_u;
         let order = |pair: [f64; 2]| if swapped { [pair[1], pair[0]] } else { pair };
         let periods = order([if in_u { high[0] - low[0] } else { 0.0 }, if in_v { high[1] - low[1] } else { 0.0 }]);
         let (low, high) = (order(low), order(high));
-        let mut free = FreeForm { surface, swapped, low, high, periods, lengths: [1.0, 1.0], turning: [0.0, 0.0] };
+        let mut free = FreeForm { surface, swapped, low, high, periods, lengths: [1.0, 1.0], turning: [0.0, 0.0], poles: [None; 2] };
         // over a grid on the face's part of the domain: the mean length of a unit of u and of v, and
         // the most its normal turns per unit of each
         let (face_low, face_high) = face.uv_domain();
@@ -96,12 +115,24 @@ impl<'body> FreeForm<'body> {
         if !free.lengths.iter().all(|length| length.is_finite() && *length > 0.0) {
             return trace("a free-form face without extent in one of its parameters");
         }
-        // a side that shrinks to a point (a pole: a patch with three corners, a surface turned
-        // round an axis it touches) needs a chart round the pole this mesher does not have yet
-        if (0..2).any(|axis| free.shrinks_to(axis, free.low[axis]) || free.shrinks_to(axis, free.high[axis])) {
-            return trace("a free-form face with a side that shrinks to a point");
-        }
         Some(free)
+    }
+
+    /// The unit normal from the derivatives at `at`; at a pole the one it nears along the line of
+    /// constant u there.
+    fn unit_normal(&self, at: [f64; 2], along_u: Vector, along_v: Vector) -> Vector {
+        let normal = cross(along_u, along_v);
+        if self.poles == [None; 2] || length(normal) > 1e-12 * self.lengths[0] * self.lengths[1] {
+            return normalized(normal);
+        }
+        let inward = 1e-6 * (self.high[1] - self.low[1]);
+        let v = if at[1] - self.low[1] < self.high[1] - at[1] { at[1] + inward } else { at[1] - inward };
+        self.derivatives([at[0], v]).map_or([f64::NAN; 3], |(_, along_u, along_v)| normalized(cross(along_u, along_v)))
+    }
+
+    /// Which end of v's pole a point lies on, within `margin`.
+    fn pole_at(&self, point: Point, margin: f64) -> Option<usize> {
+        (0..2).find(|&end| self.poles[end].is_some_and(|pole| length(subtract(point, pole)) <= margin))
     }
 
     /// How many grid lines a unit of parameter `axis` needs, piece by piece of the stretch from `low`
@@ -307,10 +338,20 @@ impl<'body> Chart<'body> {
                 let middle = eye.map(|coordinate| -coordinate);
                 let helper = if middle[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
                 let chart_x = normalized(cross(helper, middle));
-                return Some(Chart::Stereographic { frame: Frame { origin: frame.origin, x: chart_x, y: cross(middle, chart_x), z: middle }, radius });
+                return Some(Chart::Stereographic { frame: Frame { origin: frame.origin, x: chart_x, y: cross(middle, chart_x), z: middle }, radius, whole: false });
             }
         }
+        // a face that meets no other (bounded by its seam alone) is the whole sphere, meshed in two
+        // halves, each seen from the other's middle
+        if face.edges().iter().all(|edge| edge.faces().iter().all(|other| other == face)) {
+            return Some(Chart::Stereographic { frame, radius, whole: true });
+        }
         trace("a sphere's face covers every point it could be seen from")
+    }
+
+    /// Whether this is a whole sphere's chart, which lays out no loops (`faces::mesh_whole_sphere`).
+    pub(super) fn is_whole_sphere(&self) -> bool {
+        matches!(self, Chart::Stereographic { whole: true, .. })
     }
 
     /// How far u and v run before they come round again: 0 where they do not.
@@ -338,7 +379,7 @@ impl<'body> Chart<'body> {
     pub(super) fn point(&self, u: f64, v: f64) -> Point {
         match self {
             Chart::Own(shape) => shape.point(u, v),
-            Chart::Stereographic { frame, radius } => {
+            Chart::Stereographic { frame, radius, .. } => {
                 let squared = u * u + v * v;
                 let scale = radius / (1.0 + squared);
                 combine(frame.origin, &[(2.0 * u * scale, frame.x), (2.0 * v * scale, frame.y), ((1.0 - squared) * scale, frame.z)])
@@ -351,7 +392,7 @@ impl<'body> Chart<'body> {
     /// surface is free-form.
     pub(super) fn point_and_normal(&self, u: f64, v: f64) -> (Point, Vector) {
         match self {
-            Chart::Free(free) => free.derivatives([u, v]).map_or(([f64::NAN; 3], [f64::NAN; 3]), |(point, along_u, along_v)| (point, normalized(cross(along_u, along_v)))),
+            Chart::Free(free) => free.derivatives([u, v]).map_or(([f64::NAN; 3], [f64::NAN; 3]), |(point, along_u, along_v)| (point, free.unit_normal([u, v], along_u, along_v))),
             _ => (self.point(u, v), self.normal(u, v)),
         }
     }
@@ -361,7 +402,7 @@ impl<'body> Chart<'body> {
         match self {
             Chart::Own(shape) => shape.normal(u, v),
             Chart::Stereographic { frame, .. } => normalized(subtract(self.point(u, v), frame.origin)),
-            Chart::Free(free) => free.derivatives([u, v]).map_or([f64::NAN; 3], |(_, along_u, along_v)| normalized(cross(along_u, along_v))),
+            Chart::Free(free) => free.derivatives([u, v]).map_or([f64::NAN; 3], |(_, along_u, along_v)| free.unit_normal([u, v], along_u, along_v)),
         }
     }
 
@@ -380,15 +421,22 @@ impl<'body> Chart<'body> {
         }
     }
 
-    /// How far `linear`, a point of a triangle at `at` in the chart, lies from the surface: from the
-    /// shape where it is analytic; where it is free-form, from the surface's point one Newton step
-    /// on from `at` toward it (the point at `at` itself lies off to the side where the
-    /// parametrization is uneven).
-    pub(super) fn deviation(&self, at: [f64; 2], linear: Point) -> f64 {
+    /// How far `linear`, a point of a triangle at `at` in the chart, lies from the surface, or any
+    /// distance up to `enough` where it lies no further: from the shape where it is analytic; where it
+    /// is free-form, from the surface's point at `at` where that is near enough, else from the one a
+    /// Newton step on from `at` toward it (the point at `at` itself lies off to the side where the
+    /// parametrization is uneven). Each is a point of the surface, so neither lies nearer than it.
+    pub(super) fn deviation(&self, at: [f64; 2], linear: Point, enough: f64) -> f64 {
         match self {
             Chart::Own(shape) => shape.distance(linear),
-            Chart::Stereographic { frame, radius } => (length(subtract(linear, frame.origin)) - radius).abs(),
-            Chart::Free(free) => free.step_toward(linear, at).map_or(f64::INFINITY, |closer| length(subtract(free.point(closer), linear))),
+            Chart::Stereographic { frame, radius, .. } => (length(subtract(linear, frame.origin)) - radius).abs(),
+            Chart::Free(free) => {
+                let at_parameters = length(subtract(free.point(at), linear));
+                if at_parameters <= enough {
+                    return at_parameters;
+                }
+                free.step_toward(linear, at).map_or(at_parameters, |closer| length(subtract(free.point(closer), linear)).min(at_parameters))
+            }
         }
     }
 
@@ -396,11 +444,17 @@ impl<'body> Chart<'body> {
     /// off the surface by more than half the chord.
     pub(super) fn loop_parameters(&self, globals: &[u32], points: &[Point], limits: &Limits) -> Option<Vec<([f64; 2], bool)>> {
         let mut laid_out = Vec::with_capacity(globals.len());
+        // a point this close to the axis is a pole (or an apex): its angle about the axis means nothing
+        let pole_margin = (1e-3 * limits.chord).max(1e-9);
         if let Chart::Free(free) = self {
             // each point from the one before it, along the loop
             let mut previous: Option<[f64; 2]> = None;
             for &global in globals {
                 let point = points[global as usize];
+                if let Some(end) = free.pole_at(point, pole_margin) {
+                    laid_out.push(([free.low[0], [free.low[1], free.high[1]][end]], true));
+                    continue;
+                }
                 let (at, off) = match previous {
                     Some(guess) => free.project(point, guess).filter(|&(_, off)| off <= 0.5 * limits.chord).or_else(|| free.locate(point))?,
                     None => free.locate(point)?,
@@ -417,12 +471,10 @@ impl<'body> Chart<'body> {
             }
             return Some(laid_out);
         }
-        // a point this close to the axis is a pole (or an apex): its angle about the axis means nothing
-        let pole_margin = (1e-3 * limits.chord).max(1e-9);
         for &global in globals {
             let point = points[global as usize];
             let at = self.parameters(point)?;
-            if self.deviation(at, point) > 0.5 * limits.chord || !(at[0].is_finite() && at[1].is_finite()) {
+            if self.deviation(at, point, 0.5 * limits.chord) > 0.5 * limits.chord || !(at[0].is_finite() && at[1].is_finite()) {
                 return None;
             }
             let pole = match self {
@@ -497,12 +549,16 @@ impl<'body> Chart<'body> {
     }
 
     /// A free-form surface's parameters and unit normal at a point on it, found from `guess` (the
-    /// parameters of a point near it) or anew; None for other charts, and where the point lies off
-    /// the surface by more than the chord.
+    /// parameters of a point near it) or anew; None for other charts, within the chord of a pole, and
+    /// where the point lies off the surface by more than the chord.
     pub(super) fn free_normal_at(&self, point: Point, guess: Option<[f64; 2]>, chord: f64) -> Option<([f64; 2], Vector)> {
         let Chart::Free(free) = self else {
             return None;
         };
+        // at a pole the normal may turn with the line of u it is taken along (a pointed end)
+        if free.pole_at(point, chord).is_some() {
+            return None;
+        }
         // from a neighbour's parameters, or from the nearest point of a coarse grid, before asking
         // SMLib to search the whole surface
         let guess = guess.unwrap_or_else(|| free.nearest_on_grid(point));
@@ -512,8 +568,8 @@ impl<'body> Chart<'body> {
             return None;
         }
         let (_, along_u, along_v) = free.derivatives(at)?;
-        let normal = cross(along_u, along_v);
-        (length(normal) > 0.0).then(|| (at, normalized(normal)))
+        let normal = free.unit_normal(at, along_u, along_v);
+        (length(normal) > 0.0).then_some((at, normal))
     }
 
     /// Whether `start` and `end`, along an edge of the face, lie further apart than its mesh steps.

@@ -77,6 +77,21 @@ fn turned_spline(angle_deg: f64) -> Brep {
     rotational_sweep(&[spline, back], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle_deg, true).unwrap()
 }
 
+/// A spline profile from the axis back to it, turned about the axis, alone (a spindle: a pole at
+/// each end) or over a flat bottom (a knob: one pole): free-form faces with sides that shrink to
+/// points.
+fn turned_to_the_axis(bottom: bool, angle_deg: f64) -> Brep {
+    if bottom {
+        let bottom = create_line_segment([0.0, 0.0, 0.0], [8.0, 0.0, 0.0]).unwrap();
+        let spline = create_curve_interp(&[[8.0, 0.0, 0.0], [9.0, 0.0, 5.0], [6.0, 0.0, 10.0], [0.0, 0.0, 12.0]], 1).unwrap();
+        let axis = create_line_segment([0.0, 0.0, 12.0], [0.0, 0.0, 0.0]).unwrap();
+        return rotational_sweep(&[bottom, spline, axis], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle_deg, true).unwrap();
+    }
+    let spline = create_curve_interp(&[[0.0, 0.0, 0.0], [5.0, 0.0, 4.0], [4.0, 0.0, 10.0], [6.0, 0.0, 15.0], [0.0, 0.0, 20.0]], 1).unwrap();
+    let axis = create_line_segment([0.0, 0.0, 20.0], [0.0, 0.0, 0.0]).unwrap();
+    rotational_sweep(&[spline, axis], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle_deg, true).unwrap()
+}
+
 /// A loft from a circle to an ellipse.
 fn lofted() -> Brep {
     let mut ellipse = create_ellipse([0.0, 0.0, 0.0], 10.0, 5.0).unwrap();
@@ -154,6 +169,8 @@ fn meshes_analytic_bodies_faithfully() {
     thread::start();
     let mut turned = rounded_box();
     turned.rotate([1.0, 2.0, 3.0], [0.3, -0.5, 0.8], 37.0).unwrap();
+    let mut ball_turned = create_sphere([1.0, -2.0, 3.0], 5.0).unwrap();
+    ball_turned.rotate([0.0, 0.0, 0.0], [0.3, -0.5, 0.8], 37.0).unwrap();
     let cases = [
         ("box", create_box([0.0, 0.0, 0.0], 30.0, 20.0, 10.0).unwrap()),
         ("cylinder", create_cylinder([0.0, 0.0, 0.0], 10.0, 30.0).unwrap()),
@@ -162,6 +179,8 @@ fn meshes_analytic_bodies_faithfully() {
         ("torus", create_torus([0.0, 0.0, 0.0], 10.0, 3.0).unwrap()),
         ("partial torus", create_partial_torus([0.0, 0.0, 0.0], 10.0, 3.0, 0.0, 120.0).unwrap()),
         ("partial sphere", create_partial_sphere([0.0, 0.0, 0.0], 5.0, 0.0, 130.0).unwrap()),
+        ("ball", create_sphere([0.0, 0.0, 0.0], 5.0).unwrap()),
+        ("ball, turned", ball_turned),
         ("dome", dome()),
         ("ball drilled through", ball_drilled_through()),
         ("dimple", boolean_difference(create_box([0.0, 0.0, 0.0], 20.0, 20.0, 10.0).unwrap(), create_sphere([10.0, 10.0, 12.0], 5.0).unwrap()).unwrap()),
@@ -173,6 +192,9 @@ fn meshes_analytic_bodies_faithfully() {
         ("spline turned round", turned_spline(360.0)),
         ("spline turned part way", turned_spline(250.0)),
         ("loft", lofted()),
+        ("spindle", turned_to_the_axis(false, 360.0)),
+        ("spindle turned part way", turned_to_the_axis(false, 250.0)),
+        ("knob", turned_to_the_axis(true, 360.0)),
     ];
     for (name, body) in &cases {
         // as the view and as an export ask for it
@@ -199,9 +221,6 @@ fn meshes_twisted_flutes_faithfully() {
 #[test]
 fn leaves_other_bodies_to_smlib() {
     thread::start();
-    // a whole sphere: no axis keeps its poles off its one face
-    let sphere = create_sphere([0.0, 0.0, 0.0], 5.0).unwrap();
-    assert!(sphere.tessellate_by_mesher(&quality(0.01, 15.0)).is_none());
     // triangles bounded in length, as textures ask for them
     let cylinder = create_cylinder([0.0, 0.0, 0.0], 10.0, 30.0).unwrap();
     assert!(cylinder.tessellate_by_mesher(&Tessellation { max_edge: 1.0, ..quality(0.01, 15.0) }).is_none());
@@ -213,9 +232,7 @@ fn leaves_other_bodies_to_smlib() {
     moved.replace_faces(&[hole], 0.0, [40.0, 0.0, 0.0]).unwrap();
     assert!(moved.tessellate_by_mesher(&quality(0.01, 15.0)).is_none());
     // either way, tessellate gives a mesh
-    for body in [&sphere, &cylinder] {
-        assert!(!body.tessellate(&quality(0.01, 15.0)).unwrap().stream().is_empty());
-    }
-    drop((sphere, cylinder, moved));
+    assert!(!cylinder.tessellate(&quality(0.01, 15.0)).unwrap().stream().is_empty());
+    drop((cylinder, moved));
     thread::bury();
 }

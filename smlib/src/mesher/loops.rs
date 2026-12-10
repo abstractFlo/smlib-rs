@@ -324,6 +324,13 @@ fn split_at_slits(walk: Walk) -> Vec<Layout> {
     let mut pending = vec![Layout { parameters: walk.parameters, globals: walk.globals, turns: walk.turns, periods }];
     let mut done = Vec::new();
     while let Some(layout) = pending.pop() {
+        // a slit runs over points the loop passes twice; a pole's line repeats its point in a row
+        let mut passed: Vec<u32> = layout.globals.iter().enumerate().filter(|&(index, global)| index == 0 || layout.globals[index - 1] != *global).map(|(_, &global)| global).collect();
+        passed.sort_unstable();
+        if passed.windows(2).all(|pair| pair[0] != pair[1]) {
+            done.push(layout);
+            continue;
+        }
         let line = layout.polyline();
         let count = layout.globals.len();
         let same = |first: ([f64; 2], u32), second: ([f64; 2], u32)| first.1 == second.1 && (first.0[0] - second.0[0]).abs() < 1e-9 && (first.0[1] - second.0[1]).abs() < 1e-9;

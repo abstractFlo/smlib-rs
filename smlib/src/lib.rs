@@ -1065,17 +1065,18 @@ impl Surface<'_> {
         }
     }
 
-    /// Points on a 7 × 7 grid over the surface's domain.
+    /// Points on the lines of constant u and of constant v through the middle of the surface's
+    /// domain, 7 on each: of a surface swept along one of its parameters (turned or extruded), one
+    /// line holds 7 points of its profile, the other repeats the profile's middle point.
     fn samples(&self) -> Option<Vec<Point>> {
         const ACROSS: usize = 7;
         let (low, high) = self.uv_domain();
-        let mut samples = Vec::with_capacity(ACROSS * ACROSS);
-        for column in 0..ACROSS {
-            for row in 0..ACROSS {
-                let u = low[0] + (high[0] - low[0]) * column as f64 / (ACROSS - 1) as f64;
-                let v = low[1] + (high[1] - low[1]) * row as f64 / (ACROSS - 1) as f64;
-                samples.push(self.evaluate(u, v).ok()?);
-            }
+        let middle = [0.5 * (low[0] + high[0]), 0.5 * (low[1] + high[1])];
+        let mut samples = Vec::with_capacity(2 * ACROSS);
+        for step in 0..ACROSS {
+            let share = step as f64 / (ACROSS - 1) as f64;
+            samples.push(self.evaluate(low[0] + (high[0] - low[0]) * share, middle[1]).ok()?);
+            samples.push(self.evaluate(middle[0], low[1] + (high[1] - low[1]) * share).ok()?);
         }
         Some(samples)
     }

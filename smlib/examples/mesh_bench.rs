@@ -12,7 +12,7 @@
 //! closed, how far it strays from the body, and its area and volume against the body's, so a faster
 //! mesh can be checked to be no coarser and no less right. With MESH_DETAIL set, the triangles of
 //! each face too; with SMLIB_MESHER_TRACE set, why the mesher leaves a body to SMLib; with
-//! MESH_EXPORT set, as finely as a mesh export asks.
+//! MESH_EXPORT set, as finely as a mesh export asks; with MESH_OWN_ONLY set, only the own mesher.
 
 use smlib::{
     boolean_difference, boolean_union, create_arc, create_box, create_circle, create_cone, create_curve_interp, create_cylinder, create_line_segment, create_partial_torus, create_sphere,
@@ -110,6 +110,22 @@ fn turned_spline() -> smlib::Result<Brep> {
     rotational_sweep(&[spline, back], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 360.0, true)
 }
 
+/// A spindle: a spline from a point of the axis to another, turned all the way round (poles where
+/// a free-form face's side shrinks to a point).
+fn spindle() -> smlib::Result<Brep> {
+    let spline = create_curve_interp(&[[0.0, 0.0, 0.0], [5.0, 0.0, 4.0], [4.0, 0.0, 10.0], [6.0, 0.0, 15.0], [0.0, 0.0, 20.0]], 1)?;
+    let axis = create_line_segment([0.0, 0.0, 20.0], [0.0, 0.0, 0.0])?;
+    rotational_sweep(&[spline, axis], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 360.0, true)
+}
+
+/// A knob: a flat bottom and a spline up to the axis, turned all the way round.
+fn knob() -> smlib::Result<Brep> {
+    let bottom = create_line_segment([0.0, 0.0, 0.0], [8.0, 0.0, 0.0])?;
+    let spline = create_curve_interp(&[[8.0, 0.0, 0.0], [9.0, 0.0, 5.0], [6.0, 0.0, 10.0], [0.0, 0.0, 12.0]], 1)?;
+    let axis = create_line_segment([0.0, 0.0, 12.0], [0.0, 0.0, 0.0])?;
+    rotational_sweep(&[bottom, spline, axis], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 360.0, true)
+}
+
 /// The enclosure with a lofted handle on top, from a circle to an ellipse: free-form faces the
 /// mesher leaves to SMLib, after it has looked at the faces before them.
 fn with_loft() -> smlib::Result<Brep> {
@@ -117,6 +133,32 @@ fn with_loft() -> smlib::Result<Brep> {
     ellipse.translate([0.0, 0.0, 50.0])?;
     let handle = smlib::skin(&[1, 1], &[create_circle([0.0, 0.0, 39.0], 6.0)?, ellipse], 3, true)?;
     boolean_union(enclosure()?, handle)
+}
+
+/// A column of narrow flutes, twisted as it rises: free-form faces that bend tightly at the flutes'
+/// tips and hardly between them (like a vase's).
+fn twisted_flutes(flutes: usize, twist_deg: f64) -> smlib::Result<Brep> {
+    let (outer, inner, height) = (20.0, 18.0, 60.0);
+    let ring = |turn_deg: f64, z: f64| -> smlib::Result<Vec<smlib::Curve>> {
+        let sector = 360.0 / flutes as f64;
+        (0..flutes)
+            .map(|flute| {
+                let start = flute as f64 * sector + turn_deg;
+                let points: Vec<[f64; 3]> = (0..=8)
+                    .map(|step| {
+                        let share = step as f64 / 8.0;
+                        let radius = inner + (outer - inner) * (2.0 * share - 1.0).abs();
+                        let angle = (start + share * sector).to_radians();
+                        [radius * angle.cos(), radius * angle.sin(), z]
+                    })
+                    .collect();
+                create_curve_interp(&points, 1)
+            })
+            .collect()
+    };
+    let mut sections = ring(0.0, 0.0)?;
+    sections.extend(ring(twist_deg, height)?);
+    smlib::skin(&[flutes as u32, flutes as u32], &sections, 1, true)
 }
 
 fn tilted_enclosure() -> smlib::Result<Brep> {
@@ -254,8 +296,10 @@ fn report(name: &str, body: &Brep, runs: usize) -> smlib::Result<()> {
     let (exact_area, exact_volume) = (body.area(1e-6)?, body.volume(1e-6)?);
     println!("{name}: {} faces {shapes:?}, chord {:.4} mm", body.face_count(), quality.chord);
     let own = time(runs, || Ok(body.tessellate_by_mesher(&quality)))?;
-    let kernel = time(runs, || body.tessellate_by_kernel(&quality).map(Some))?;
-    let combined = time(runs, || body.tessellate(&quality).map(Some))?;
+    // MESH_OWN_ONLY: only this crate's mesher (for profiling it)
+    let own_only = std::env::var_os("MESH_OWN_ONLY").is_some();
+    let kernel = if own_only { None } else { time(runs, || body.tessellate_by_kernel(&quality).map(Some))? };
+    let combined = if own_only { None } else { time(runs, || body.tessellate(&quality).map(Some))? };
     for (mesher, result) in [("mesher", own), ("SMLib ", kernel), ("either", combined)] {
         let Some((times, mesh)) = result else {
             println!("  {mesher}: does not cover it");
@@ -307,6 +351,9 @@ fn main() -> smlib::Result<()> {
         report("swept spline", &swept_spline()?, 10)?;
         report("turned spline", &turned_spline()?, 10)?;
         report("enclosure with a lofted handle", &with_loft()?, 10)?;
+        report("twisted flutes", &twisted_flutes(24, 45.0)?, 5)?;
+        report("spindle", &spindle()?, 10)?;
+        report("knob", &knob()?, 10)?;
     }
     for file in files {
         report(&file, &Brep::read_from_file(&file, false)?, 10)?;

@@ -159,7 +159,7 @@ impl Analytic {
         let frame = self.frame();
         let [along_x, along_y, along_z] = frame.local(point);
         let angle = along_y.atan2(along_x);
-        let off_axis = along_x.hypot(along_y);
+        let off_axis = (along_x * along_x + along_y * along_y).sqrt();
         match *self {
             Analytic::Plane(_) => [along_x, along_y],
             Analytic::Cone { .. } => [angle, along_z],
@@ -172,12 +172,12 @@ impl Analytic {
     pub fn distance(&self, point: Point) -> f64 {
         let frame = self.frame();
         let [along_x, along_y, along_z] = frame.local(point);
-        let off_axis = along_x.hypot(along_y);
+        let off_axis = (along_x * along_x + along_y * along_y).sqrt();
         match *self {
             Analytic::Plane(_) => along_z.abs(),
             Analytic::Cone { radius, slope, .. } => (off_axis - (radius + slope * along_z)).abs() / (1.0 + slope * slope).sqrt(),
-            Analytic::Sphere { radius, .. } => (off_axis.hypot(along_z) - radius).abs(),
-            Analytic::Torus { major, minor, .. } => ((off_axis - major).hypot(along_z) - minor).abs(),
+            Analytic::Sphere { radius, .. } => ((off_axis * off_axis + along_z * along_z).sqrt() - radius).abs(),
+            Analytic::Torus { major, minor, .. } => (((off_axis - major) * (off_axis - major) + along_z * along_z).sqrt() - minor).abs(),
         }
     }
 

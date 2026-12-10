@@ -59,18 +59,21 @@ impl Outline {
 
     /// Whether a point lies inside the loops (even-odd): the segments its line to the right crosses.
     pub(super) fn inside(&self, at: [f64; 2]) -> bool {
-        let (_, row) = self.cell_of(at);
-        let mut inside = false;
-        for &index in &self.bands[row] {
-            let [first, second] = self.segments[index as usize];
-            if (first[1] > at[1]) != (second[1] > at[1]) {
-                let crossing = first[0] + (at[1] - first[1]) / (second[1] - first[1]) * (second[0] - first[0]);
-                if crossing > at[0] {
-                    inside = !inside;
-                }
-            }
-        }
-        inside
+        self.crossings(at[1]).iter().filter(|&&crossing| crossing > at[0]).count() % 2 == 1
+    }
+
+    /// Where the segments cross the line at height `y`, in order along it: a point of that line lies
+    /// inside the loops where an odd number of them lie to its right.
+    pub(super) fn crossings(&self, y: f64) -> Vec<f64> {
+        let (_, row) = self.cell_of([self.low[0], y]);
+        let mut crossings: Vec<f64> = self.bands[row]
+            .iter()
+            .map(|&index| self.segments[index as usize])
+            .filter(|[first, second]| (first[1] > y) != (second[1] > y))
+            .map(|[first, second]| first[0] + (y - first[1]) / (second[1] - first[1]) * (second[0] - first[0]))
+            .collect();
+        crossings.sort_unstable_by(f64::total_cmp);
+        crossings
     }
 
     /// Whether no segment comes nearer to the point than `distance`.
@@ -94,5 +97,6 @@ fn distance_to(at: [f64; 2], [first, second]: Segment) -> f64 {
     let along = [second[0] - first[0], second[1] - first[1]];
     let span = along[0] * along[0] + along[1] * along[1];
     let share = if span > 0.0 { (((at[0] - first[0]) * along[0] + (at[1] - first[1]) * along[1]) / span).clamp(0.0, 1.0) } else { 0.0 };
-    (at[0] - first[0] - share * along[0]).hypot(at[1] - first[1] - share * along[1])
+    let off = [at[0] - first[0] - share * along[0], at[1] - first[1] - share * along[1]];
+    (off[0] * off[0] + off[1] * off[1]).sqrt()
 }
