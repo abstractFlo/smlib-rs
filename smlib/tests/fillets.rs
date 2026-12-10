@@ -2,7 +2,7 @@
 //! Inputs SMLib once refused to round (see fillets/README.md). Each must give a closed solid.
 
 use serde_json::Value;
-use smlib::{boolean_difference, create_box, create_cylinder, thread, Brep, CrossSection, EdgeHandle, Mesh, Tessellation};
+use smlib::{boolean_difference, boolean_union, create_box, create_cylinder, thread, Brep, CrossSection, EdgeHandle, FaceHandle, Mesh, Tessellation};
 use std::path::PathBuf;
 
 fn run_case(name: &str) {
@@ -338,6 +338,133 @@ fn fillet_many_edges_ending_inside_one_face() {
     let outcome = body.fillet_edges(&edges, 0.2, CrossSection::Circular, 1, 1.0);
     assert!(outcome.is_ok(), "{:?}", outcome.map_err(|error| error.message));
     assert_rounded("96 groove edges", &body, 243, volume_before, 12.4245);
+    thread::bury();
+}
+
+/// The face of `body` that `point` lies on
+fn face_through(body: &Brep, point: [f64; 3]) -> FaceHandle {
+    body.faces().into_iter().find(|face| face.closest_point(point).map(|(_, distance)| distance < 1e-6).unwrap_or(false)).unwrap().handle()
+}
+
+#[test]
+fn fillet_two_distances_along_a_box_edge() {
+    thread::start();
+    // the top set back by `top` and the front by `front`; G2 sets two planes back by distances of
+    // their own where the box's end faces cut the round only for equal ones
+    for (top, front, continuities) in [(2.0, 1.0, &[1][..]), (1.0, 2.0, &[1]), (1.5, 1.5, &[1, 2])] {
+        for &continuity in continuities {
+            let name = format!("top {top} front {front} G{continuity}");
+            let mut body = create_box([0.0, 0.0, 0.0], 30.0, 20.0, 10.0).unwrap();
+            let volume_before = body.volume(1e-6).unwrap();
+            let edge = edges_where(&body, |low, high| near(low[1], 0.0) && near(high[1], 0.0) && near(low[2], 10.0) && near(high[2], 10.0));
+            assert_eq!(edge.len(), 1);
+            let top_face = face_through(&body, [15.0, 10.0, 10.0]);
+            let outcome = body.fillet_two_distances(&edge, &[top_face], &[top], &[front], continuity, 1.0);
+            assert!(outcome.is_ok(), "{name}: {:?}", outcome.map_err(|error| error.message));
+            assert!(body.is_manifold_solid(), "{name}: not a closed solid");
+            assert_eq!(body.face_count(), 7, "{name}: faces");
+            assert_eq!(edges_where(&body, |low, high| near(low[1], top) && near(high[1], top) && near(low[2], 10.0) && near(high[2], 10.0)).len(), 1, "{name}: the rail on the top");
+            assert_eq!(edges_where(&body, |low, high| near(low[1], 0.0) && near(high[1], 0.0) && near(low[2], 10.0 - front) && near(high[2], 10.0 - front)).len(), 1, "{name}: the rail on the front");
+            // less than the corner triangle between the rails, which a chamfer would take
+            let taken = volume_before - body.volume(1e-6).unwrap();
+            assert!(taken > 0.0 && taken < top * front / 2.0 * 30.0, "{name}: the round takes {taken} mm³");
+            let mesh = body.tessellate(&Tessellation { chord: 0.01, curve_angle_deg: 10.0, surface_angle_deg: 10.0, ..Default::default() }).unwrap();
+            assert_eq!(mesh.failed_faces, 0, "{name}: faces left untessellated");
+            assert_eq!(open_mesh_edges(&mesh), 0, "{name}: the tessellation is open");
+        }
+    }
+    thread::bury();
+}
+
+/// Points along the edges of `body` that lie wholly where `keep` holds
+fn points_on_edges(body: &Brep, keep: impl Fn([f64; 3]) -> bool) -> Vec<[f64; 3]> {
+    let mut points = Vec::new();
+    for edge in body.edges() {
+        let (start, end) = edge.parameter_range().unwrap();
+        let along: Vec<[f64; 3]> = (0..=100).map(|step| edge.point_at(start + (end - start) * f64::from(step) / 100.0).unwrap()).collect();
+        // (not a straight seam running away from the edge)
+        let straight = along.iter().all(|point| {
+            let (from, to) = (along[0], along[100]);
+            let span: Vec<f64> = (0..3).map(|k| to[k] - from[k]).collect();
+            let offset: Vec<f64> = (0..3).map(|k| point[k] - from[k]).collect();
+            let length = span.iter().map(|v| v * v).sum::<f64>().sqrt();
+            let cross = [span[1] * offset[2] - span[2] * offset[1], span[2] * offset[0] - span[0] * offset[2], span[0] * offset[1] - span[1] * offset[0]];
+            length > 1e-6 && cross.iter().map(|v| v * v).sum::<f64>().sqrt() < 1e-6 * length
+        });
+        if !straight && along.iter().all(|point| keep(*point)) {
+            points.extend(along);
+        }
+    }
+    points
+}
+
+#[test]
+fn fillet_two_distances_where_two_tubes_meet_at_a_slant() {
+    thread::start();
+    // a tube of radius 10 along x and a branch of radius 6 leaving it at 60 degrees: the edge
+    // where they meet is a closed space curve, and the angle between the faces runs from about 60
+    // to 150 degrees along it, so the round's radii run from about 1 to 17
+    let mut main = create_cylinder([0.0, 0.0, -40.0], 10.0, 80.0).unwrap();
+    main.rotate([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 90.0).unwrap();
+    let mut branch = create_cylinder([0.0, 0.0, 0.0], 6.0, 40.0).unwrap();
+    branch.rotate([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 30.0).unwrap();
+    let tee = boolean_union(main, branch).unwrap();
+    let volume_before = tee.volume(1e-6).unwrap();
+    let off_main = |point: [f64; 3]| (point[1].hypot(point[2]) - 10.0).abs();
+    let axis = [0.5, 0.0, 0.75_f64.sqrt()];
+    let off_branch = |point: [f64; 3]| {
+        let along = point[0] * axis[0] + point[2] * axis[2];
+        ((point[0] - along * axis[0]).hypot(point[1]).hypot(point[2] - along * axis[2]) - 6.0).abs()
+    };
+    // the edge where they meet, as a dense polyline
+    let mut meeting: Vec<Vec<[f64; 3]>> = Vec::new();
+    for edge in tee.edges() {
+        let (start, end) = edge.parameter_range().unwrap();
+        let along: Vec<[f64; 3]> = (0..=4000).map(|step| edge.point_at(start + (end - start) * f64::from(step) / 4000.0).unwrap()).collect();
+        if along.iter().all(|&point| off_main(point) < 1e-4 && off_branch(point) < 1e-4) {
+            meeting.push(along);
+        }
+    }
+    assert!(!meeting.is_empty());
+    // a rail point's setback: its distance from the edge
+    let setback = |point: [f64; 3]| -> f64 {
+        let to_segment = |from: &[f64; 3], to: &[f64; 3]| {
+            let span: Vec<f64> = (0..3).map(|k| to[k] - from[k]).collect();
+            let length_squared: f64 = span.iter().map(|v| v * v).sum();
+            let along = ((0..3).map(|k| (point[k] - from[k]) * span[k]).sum::<f64>() / length_squared).clamp(0.0, 1.0);
+            (0..3).map(|k| (point[k] - from[k] - along * span[k]).powi(2)).sum::<f64>().sqrt()
+        };
+        meeting.iter().flat_map(|line| line.windows(2).map(|pair| to_segment(&pair[0], &pair[1]))).fold(f64::INFINITY, f64::min)
+    };
+    let setbacks = |rail: &[[f64; 3]]| -> (f64, f64) {
+        let each: Vec<f64> = rail.iter().map(|point| setback(*point)).collect();
+        (each.iter().copied().fold(f64::INFINITY, f64::min), each.iter().copied().fold(0.0, f64::max))
+    };
+    for (on_main, on_branch, continuity) in [(3.0, 5.0, 1), (5.0, 3.0, 1), (4.0, 4.0, 1), (2.0, 3.0, 1), (3.0, 5.0, 2), (3.0, 5.0, 3)] {
+        let name = format!("{on_main}/{on_branch} G{continuity}");
+        let mut body = tee.copy().unwrap();
+        let edges = edges_where(&body, |low, high| low[0] > -20.0 && high[0] < 20.0 && high[2] < 11.0 && low[2] > 0.0);
+        assert!(!edges.is_empty(), "{name}: no edge where the tubes meet");
+        let main_face = face_through(&body, [-30.0, 0.0, -10.0]);
+        let count = edges.len();
+        let outcome = body.fillet_two_distances(&edges, &vec![main_face; count], &vec![on_main; count], &vec![on_branch; count], continuity, 1.0);
+        assert!(outcome.is_ok(), "{name}: {:?}", outcome.map_err(|error| error.message));
+        assert!(body.is_manifold_solid(), "{name}: not a closed solid");
+        // a concave edge: the round adds material
+        let added = body.volume(1e-6).unwrap() - volume_before;
+        let near_meeting = |point: [f64; 3]| point[0].abs() < 30.0 && point[2] > 0.0 && point[2] < 25.0;
+        let main_rail = points_on_edges(&body, |point| near_meeting(point) && off_main(point) < 1e-4);
+        let branch_rail = points_on_edges(&body, |point| near_meeting(point) && off_branch(point) < 1e-4);
+        let (main_setback, branch_setback) = (setbacks(&main_rail), setbacks(&branch_rail));
+        assert!(added > 0.0, "{name}: the round adds {added} mm³");
+        assert_eq!(body.face_count(), 6, "{name}: faces");
+        assert!(main_rail.len() > 50 && branch_rail.len() > 50, "{name}: no rails found");
+        assert!((main_setback.0 - on_main).abs() < 0.01 && (main_setback.1 - on_main).abs() < 0.01, "{name}: setbacks on the main tube {main_setback:?}");
+        assert!((branch_setback.0 - on_branch).abs() < 0.01 && (branch_setback.1 - on_branch).abs() < 0.01, "{name}: setbacks on the branch {branch_setback:?}");
+        let mesh = body.tessellate(&Tessellation { chord: 0.01, curve_angle_deg: 10.0, surface_angle_deg: 10.0, ..Default::default() }).unwrap();
+        assert_eq!(mesh.failed_faces, 0, "{name}: faces left untessellated");
+        assert_eq!(open_mesh_edges(&mesh), 0, "{name}: the tessellation is open");
+    }
     thread::bury();
 }
 

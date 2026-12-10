@@ -10,17 +10,117 @@ NVIDIA's its SMLib is based on.
 
 ### Added
 
+- `Brep::tessellate` meshes bodies with a mesher of the crate's own, to the same chord and angles
+  as SMLib's tessellator: the mesh stays closed and wound outward. Each edge is sampled once for
+  both of its faces; each face is triangulated in its own parameters (a sphere seen
+  stereographically from a point off the face, a free-form face in parameters scaled to its
+  lengths) and refined where it strays from the exact surface or turns past the angle. Planes,
+  cones, cylinders, spheres and tori are meshed this way, and so are free-form faces (B-splines,
+  surfaces of revolution and of extrusion). A free-form face starts from a grid of points as close
+  as the surface bends there and wider where it runs flat, and its edges are sampled as finely as
+  the faces' normals turn along them; a triangle that lies turned over across a tight bend is split
+  until it lies right. A whole sphere is meshed in two halves, split along the great circle through
+  its seam, each seen from the middle of the other; a free-form face with a side that shrinks to a
+  point (a profile turned about an axis it touches, at either end or both) meets it in a pole. A
+  body goes to SMLib, with the same result as before, when it holds a free-form face whose mesh
+  folds over in triangles too small to split, or a face with a hole outside its outer loop (as a
+  face moved by `replace_faces` can leave it), whose mesh by SMLib shows that, and when the mesh is
+  asked for with `max_edge` or `max_aspect` (textures).
+  Measured on one machine (SMLib → own), for a mesh export (chord 0.015 % of the diagonal, 3°,
+  median of 3 runs): an enclosure of 83 faces 1682 → 107 ms, a torus 243 → 13 ms, a box rounded
+  on every edge 196 → 5.4 ms, a profile turned from a spline 261 → 28 ms, a whole sphere 98 →
+  9.0 ms, a spindle (a spline turned from the axis back to it) 242 → 24 ms; for the view (0.08 %,
+  15°, median of 5): the enclosure 229 → 8.3 ms, the turned profile 38 → 5.2 ms, the sphere 21 →
+  1.4 ms, the spindle 32 → 4.6 ms. A vase of 121 free-form faces with narrow twisted flutes
+  (chord 0.036 mm, 3°, median of 3): 20.4 s and 1.79 million triangles → 3.4 s and 1.46 million
+  triangles, closed and within the chord. A body that goes to SMLib costs no more than before.
+  `Brep::tessellate_by_mesher` and `Brep::tessellate_by_kernel` choose one of the two.
+- `Surface::analytic` tells the exact plane, cone or cylinder, sphere or torus behind a surface
+  (`Analytic`, placed by a `Frame`), also where SMLib keeps it as a general surface of revolution
+  (rounds) or of extrusion (the sides of a swept sketch).
+- `Brep::fillet_two_distances` rounds edges with each edge's two faces set back by distances of
+  their own (`SmApiFilletEdgesTwoDistances`), on any edge between two faces: the round meets each
+  face at exactly its distance from the edge, also where the angle between the faces changes along
+  the edge, such as where two tubes meet at a slant. Its section is a blend curve tangent to both
+  faces (G1, G2 or G3). Where a box's end faces cut the round of a straight edge, G2 takes equal
+  distances only. In SMLib, a fillet law with a second law (`SmFilletLaw::SetSecondLaw`) gives the
+  two setbacks to the new fillet solver `SmTwoSetbackFS`.
 - `Brep::fillet_edges_setback` (`SmApiFilletEdgesSetback`, new in SM_API): rounds as
   `fillet_edges` does, every corner where three or more of the rounds meet set back: its patch
   starts the setback along each edge from the vertex, a larger and smoother corner. It must reach
   past where the rounds' rails would cross (more than the radius at a right angle) and leave some
   of each edge between the setbacks of its two ends; else it fails and the body is unchanged.
 
+### Changed
+
+- A union of closed solids whose boxes lie apart (the copies of a pattern, a part beside another)
+  is no boolean any more: one body takes copies of the others' faces, with the same result. Both
+  `boolean_union` and `merge_breps` with `BooleanOp::Union` take this way. Measured in cadler
+  (median of 3 cold runs, before → after): a plate with 600 holes, its pattern of pins 3962 →
+  373 ms and the whole model 6530 → 2915 ms; a heatsink's 196 pins 593 → 126 ms; a housing's
+  patterns 77 → 31 ms.
+- Rounds, chamfers and booleans take less time, with the same results: a point is found outside a
+  face's loop at once where it lies beyond the box of every trim curve of the loop and away from
+  each of its edges, and a ray fired to tell inside from outside works out the body's box only
+  where two hits come close enough to need it. Measured in cadler (median of 3 cold runs): a knob
+  with 48 rounded edges 6611 → 6247 ms (its rounds 5861 → 5515), a heatsink's rounds 900 →
+  624 ms, an organizer's chamfers 616 → 530 ms, the 600 holes' pattern 4448 → 3743 ms.
+- Rounds take less time where faces have many trim curves, with the same results: whether a curve
+  is straight is worked out once per curve and kept until the curve changes. Measured in cadler
+  (median of 3 cold runs): a knob's 48 rounds 5576 → 4953 ms.
+- Rounds, chamfers and booleans take less time, with the same results. Whether a side of a
+  surface shrinks to a point is settled from its samples alone where they already show it does
+  not. A face deleted by a boolean looks for its vertices among the nearby faces first, not
+  across the whole body each time. A loop split on a cylinder, as on a plane, sorts the other
+  loops of the face by its box first. Measured on one machine with `examples/rounds_bench.rs`
+  (median of 5 alternating runs, before → after): a knob with 48 rounded grooves 3397 → 2532 ms
+  (its rounds 2976 → 2203 ms, its grooves cut 183 → 113 ms), a plate with 600 holes 3047 →
+  2115 ms (the cut 2492 → 1658 ms), a heatsink 1269 → 1174 ms, a tray with 15 pockets 619 →
+  581 ms.
+- `Brep::shell` takes less time where planar faces meet, with the same results: a plane extended to
+  find where it meets its neighbours stays a plane, so two of them meet in a line worked out at
+  once instead of a curve traced step by step. Measured on one machine (median of 21 runs, before →
+  after): a box 80 × 50 × 30 hollowed to a 2 mm wall 5.2 → 1.6 ms, the box with its upright edges
+  rounded 54 → 38–46 ms, a plate with a boss 21 → 17 ms, a cylinder 19.4 → 17.6 ms; a box rounded
+  on every edge stays at about 96 ms. In cadler the hollowed box's run 6.5 → 3.0 ms.
+- `Brep::shell` takes less time on rounded and curved bodies, with the same results: a face whose
+  surface keeps its parameters where it is extended keeps its trim curves instead of having them
+  worked out again, and is left on its surface where they lie on it; the faces moved by the offset
+  take the trim curves they were made from. Measured on one machine (median of 4 alternating rounds
+  of 21 runs, before → after), hollowed to a 2 mm wall: a box 80 × 50 × 30 rounded on every edge
+  84.8 → 69.6 ms, the box with its upright edges rounded 35.3 → 29.7 ms, a cylinder 15.4 →
+  12.8 ms, a cone 21.9 → 20.0 ms, a plate with a boss 15.8 → 14.2 ms.
+- Booleans, rounds and `Brep::shell` take less time, with the same faces and edges: a face a
+  boolean copies into its result takes the trim curves it has, on a seam too, instead of having
+  them worked out again when they are first needed. Volumes move by about 1e-10 of themselves at
+  most. Measured on one machine (median of alternating runs, before → after): hollowed to a 2 mm
+  wall, a cylinder 12.8 → 11.2 ms, a cone 19.9 → 17.1 ms, a plate with a boss 14.2 → 11.9 ms, a box
+  rounded on every edge 70.9 → 67.2 ms, the box with its upright edges rounded 29.8 → 28.3 ms; with
+  `examples/rounds_bench.rs`, a knob with 48 rounded grooves 3068 → 2959 ms, a heatsink 1158 →
+  1106 ms (its union 161 → 134 ms), a plate with 600 holes 2706 → 2606 ms.
+- `Brep::shell` and other booleans that merge faces one by one take less time, with the same
+  faces, edges and volumes: an edge whose curve is the curve of an edge of the face it is checked
+  against meets that face along the edge's trim curve, which is taken as it is instead of tracing
+  the curve over the face. Measured on one machine (median of 4 alternating rounds of 21 runs,
+  before → after), hollowed to a 2 mm wall: a cylinder 10.2 → 9.3 ms, a cone 15.8 → 13.5 ms, a
+  plate with a boss 10.8 → 9.8 ms, a box with its upright edges rounded 26.4 → 25.4 ms.
+
 ### Fixed
 
 - A round's corner patch with five or more sides (a set-back corner, for one) is tangent to the
   rounds along its whole border; it used to kink by up to about 5° between the ends of a round's
   cross-section.
+
+- Where three rounds meet at an oblique corner, the corner's face now runs on into them without a
+  kink. A G1 corner made a sphere that met the corner's edges but missed one round's tangent by
+  up to 3.4°; such a sphere (or surface of revolution) is now checked against the rounds' normals
+  and the corner gets a patch instead. The patch of G2 and G3 corners kinked by up to 14° (G2) and
+  19° (G3) towards its point side, because its cross tangents were approximated to a distance
+  where they shrink to nothing; they are now approximated until they leave the rounds' tangent
+  planes by less than 0.1°. A box keeps its spherical corners. Measured on one machine, an
+  oblique prism rounded at r 2 on its 8 upper edges: G1 3.43° → 0.006° (10 → 19 ms), G2 14.4° → 0.10°
+  (15 → 21 ms), G3 19.5° → 0.10° (32 → 79 ms); a box 40 × 30 × 20 rounded at r 3 on every edge
+  G1 12.2 → 14 ms, G2 17.3 → 19.5 ms, G3 21.5 → 24 ms.
 
 ## [0.1.19] - 2026-12-07
 

@@ -34,6 +34,7 @@
 #include <SmPoly.h>
 #include <SmPrimitiveCreation.h>
 #include <SmPlane.h>
+#include <SmCone.h>
 #include <SmTopologyTraverser.h>
 #include <SmTrimmingTools.h>
 #include <SmBrepData.h>
@@ -7401,6 +7402,13 @@ SmStatus SmBrep::DeleteFace
           //       Leaving the number of vertices that will need to be put in one or more new shells.
           //     If that number is greater than 0 then one or more new shells are needed.
           SmBoolean bNeedTraversal = TRUE ;
+          // smlib-rs: the face's vertices still in the shell are most often reached within a few
+          // faces of each other; the traversal of the whole shell (per face deleted, the square of
+          // the faces where a boolean deletes many) runs only where they are not.
+          SmVertex * sReachData[64];
+          SmTArray<SmVertex*> sToReach(64,sReachData);
+          for( ii = 0; ii < sVertices.GetSize(); ii++)
+            { if(!sVertices[ii]->IsShellVertex()) { sToReach.Add(sVertices[ii]); } }
           for( ii = 0; ii < sVertices.GetSize(); ii++)
             {
               SmVertex *pV = sVertices[ii];
@@ -7415,11 +7423,16 @@ SmStatus SmBrep::DeleteFace
               if(bNeedTraversal)
                 {
                   // mark the vertex and all other vertices to which it is connected through edges and faces
-                  SER(sTopoTraverser.ShellTraversal(pV,          // in : target vertex
-                                                    pShell,      // in : target shell
-                                                    NULL,        // out: optional list of edges in shell (not marked)
-                                                    NULL,        // out: optional list of faces in shell (get marked)
-                                                    sMarkLock)); // in : specify mark for target objects (incremented)
+                  SmBoolean bReachedAll = FALSE ;
+                  SER(sTopoTraverser.ShellTraversalReaching(pV, pShell, sToReach, bReachedAll, sMarkLock));
+                  if(!bReachedAll)
+                    {
+                      SER(sTopoTraverser.ShellTraversal(pV,          // in : target vertex
+                                                        pShell,      // in : target shell
+                                                        NULL,        // out: optional list of edges in shell (not marked)
+                                                        NULL,        // out: optional list of faces in shell (get marked)
+                                                        sMarkLock)); // in : specify mark for target objects (incremented)
+                    }
                   bNeedTraversal = FALSE ;
                 }
 
@@ -13267,10 +13280,13 @@ SmBoolean bDebugMe=FALSE;
           // of that lies within the box round the loop's edges (on a curved surface it can bulge out:
           // a cap above its circle), so a test point outside the box keeps the loop where it is
           // without the classifications below, which on a face with many holes cost the square of
-          // the holes (600 holes: 2.6 s of 3.2 s).
+          // the holes (600 holes: 2.6 s of 3.2 s). On a cylinder too: a point inside the loop lies
+          // on the straight line along the cylinder between two points of the loop.
           SmExtent3d sNewFOuterBox ;
+          SmSurface * pSplitSurface = pFace->GetSurface() ;
+          SmCone    * pSplitCone    = SM_CAST_NONNULL_PTR(SmCone, pSplitSurface) ;
           const SmBoolean bNewFOuterBox = bClassifyToFace && !bNewFMissingSeam
-                                          && pFace->GetSurface()->IsPlanar()
+                                          && (pSplitSurface->IsPlanar() || (pSplitCone && pSplitCone->IsCylinder()))
                                           && pNewFOuterLoopuse->CalculateBoundingBox(sNewFOuterBox) == SM_SUCCESS ;
 
           // for every pFace->InnerLoop - move nested inner loops from pFace to pNewF as needed
@@ -25671,17 +25687,9 @@ SmStatus SmBrep::RayFire
    double                * pOptAnswerLimit)   // in : max distance searched for intersections, NULL to ignore
  const
 {
-  // get Brep BoundingBox and BoundingSphere
-  SmExtent3d sBBox;
-  SER(CalculateBoundingBox(sBBox));
-  SmPoint3d sSphCenter;
-  double dSphRadius;
-  sBBox.ComputeSphereBound(sSphCenter,dSphRadius);
-
   // let sVecs[0] = unit ray direction
-  SmPoint3d sRayEnd = crRayStartPoint + (2.0 * dSphRadius) * crRayVector;
   SmVector3d sVecs[2];
-  sVecs[0] = sRayEnd - crRayStartPoint;
+  sVecs[0] = crRayVector;
   SER(sVecs[0].Unitize());
 
   // cast ray through Brep
@@ -25705,8 +25713,7 @@ SmBoolean bDebugMe = FALSE;
       smgfx_Erase();
       smgfx_SetLook(1,2, 0,0,1); Draw(TRUE) ; sm_GraphicsLoop() ;
       smgfx_SetLook(4,6, 1,0,0); crRayStartPoint.Draw(); sm_GraphicsLoop() ;
-      smgfx_SetLook(4,6, 0,1,0); sRayEnd.Draw(); sm_GraphicsLoop() ;
-      smgfx_SetLook(1,2, 1,0,1); ((2.0 * dSphRadius) * crRayVector).Draw(&crRayStartPoint); sm_GraphicsLoop() ;
+      smgfx_SetLook(1,2, 1,0,1); sVecs[0].Draw(&crRayStartPoint); sm_GraphicsLoop() ;
       smgfx_SetLook(3,4, 1,0,0); sSolutions.Draw() ; sm_GraphicsLoop() ;
       sm_GraphicsLoop();
     }
@@ -25724,13 +25731,51 @@ SmBoolean bDebugMe = FALSE;
     }
   else // ray intersections were found
     {
+      // Two hits count as the same thing within SM_EFF_ZERO_SQRT * 100 * (1 + radius of the
+      // Brep's bounding sphere). Working out the Brep's box costs a box of every vertex, edge and
+      // face (a quarter of a boolean on a plate with 600 holes, once per ray), so it is worked
+      // out only for a pair of hits that radius decides: hits closer than the window at radius 0
+      // are the same whatever the radius, and hits further apart than the window at a radius at
+      // least as large as the Brep's (around the box of the Brep's spatial trees, which holds
+      // every vertex, edge and face of it) are not.
+      const double dWindowPerSize = SM_EFF_ZERO_SQRT * 100.0;
+      double dSphRadius = -1.0; // not worked out yet
+      double dMostRadius = SM_BIG_DOUBLE;
+      SmBrepCache *pBrepCache = (SmBrepCache*)SmCacheMgr::GetObjectCache(SM_OC_BREP, this);
+      if (pBrepCache && pBrepCache->GetVertexTree() && pBrepCache->GetCurveTree() && pBrepCache->GetSurfaceTree())
+        {
+          SmExtent3d sTreeBox = pBrepCache->GetVertexTree()->GetTopNode()->GetBoundingBox();
+          sTreeBox.Union(pBrepCache->GetCurveTree()->GetTopNode()->GetBoundingBox(), sTreeBox);
+          sTreeBox.Union(pBrepCache->GetSurfaceTree()->GetTopNode()->GetBoundingBox(), sTreeBox);
+          SmPoint3d sTreeCenter;
+          double dTreeRadius;
+          sTreeBox.ComputeSphereBound(sTreeCenter, dTreeRadius);
+          dMostRadius = 1.01 * dTreeRadius + 1.0;
+        }
+
       // check all solutions to find closest one with lowest dimensional object
       SmSolution sBestSol = sSolutions[0];
       for (ULONG ii=1; ii<sSolutions.GetSize(); ii++)
         {
           SmSolution & rThisSol = sSolutions[ii];
-          double dScaledZero = SM_EFF_ZERO_SQRT * 100.0 * (1.0 + dSphRadius);
-          if(rThisSol.m_vStart.m_dSolutionValue - sBestSol.m_vStart.m_dSolutionValue < dScaledZero )
+          double dApart = rThisSol.m_vStart.m_dSolutionValue - sBestSol.m_vStart.m_dSolutionValue;
+          SmBoolean bSameThing;
+          if (dApart < dWindowPerSize)
+            { bSameThing = TRUE; }
+          else if (dApart >= dWindowPerSize * (1.0 + dMostRadius))
+            { bSameThing = FALSE; }
+          else
+            {
+              if (dSphRadius < 0.0)
+                {
+                  SmExtent3d sBBox;
+                  SER(CalculateBoundingBox(sBBox));
+                  SmPoint3d sSphCenter;
+                  sBBox.ComputeSphereBound(sSphCenter, dSphRadius);
+                }
+              bSameThing = dApart < dWindowPerSize * (1.0 + dSphRadius);
+            }
+          if( bSameThing )
             {
               // Hit the same thing take the lowest dimensional element
               // -- it is the one with the lowest number of variables

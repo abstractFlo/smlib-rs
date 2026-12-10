@@ -188,6 +188,12 @@ public:
                             
   virtual ULONG               GetJacobianSize() const { SE_MSG(SM_ERR,_T("Called pure virtual method")); return 0 ; }
 
+  // smlib-rs: the tracing plane's row (on offset surface 0's point) beyond its uv columns, for a
+  // solver whose unknowns move that point too; called right after LoadJacobian()
+  virtual SmStatus  LoadPlaneRowExtras(const SmTArray<double> & /* in : crX       */,
+                                       const SmVector3d       & /* in : crPlane   */,
+                                       SmMatrix               & /* out: rJacobian */) { return SM_SUCCESS; }
+
   // simple assignment
   void             SetStatus                (SmFilStatus eStatus)                                { m_eStatus = eStatus; }
   void             SetReverseTrim           (SmBoolean bReverseTrim)                             { m_bReverseTrim = bReverseTrim; }

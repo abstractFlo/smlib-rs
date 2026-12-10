@@ -12512,15 +12512,25 @@ SmBoolean bDebugMe = FALSE ;
   // We also can't call ApproximateSize() because that calls
   // CreateIsoparametricCurve() which calls this, indirectly,
   // leading to unchecked recursion.
-  SmVector2d sSize = this->ApproxDerivativeLengths( sUVDomain );
-  // Multiply by domain size.
-  sSize.x *= sUVDomain.XLength();
-  sSize.y *= sUVDomain.YLength();
-  double dSrfSize = sSize.Length();
-  if ( dSrfSize < 1.0 )
-    { dSrfSize = 1.0; } // Don't shrink it below this tolerance.
-  //double dDerivTol = dSrfSize * 10.0 * SM_EFF_ZERO; //JLMCC changed
-  double dDerivTol = dSrfSize * SM_EFF_ZERO_SQRT * 10;
+  // smlib-rs: worked out only for a side whose samples run slower than the approximate
+  // tolerance (16 evaluations, most of this method on a surface without poles).
+  SmVector2d sSize ;
+  double dDerivTol = 0.0 ;
+  SmBoolean bSizeKnown = FALSE ;
+  auto sm_KnowSize = [&]()
+    {
+      if ( bSizeKnown ) { return ; }
+      bSizeKnown = TRUE ;
+      sSize = this->ApproxDerivativeLengths( sUVDomain );
+      // Multiply by domain size.
+      sSize.x *= sUVDomain.XLength();
+      sSize.y *= sUVDomain.YLength();
+      double dSrfSize = sSize.Length();
+      if ( dSrfSize < 1.0 )
+        { dSrfSize = 1.0; } // Don't shrink it below this tolerance.
+      //double dDerivTol = dSrfSize * 10.0 * SM_EFF_ZERO; //JLMCC changed
+      dDerivTol = dSrfSize * SM_EFF_ZERO_SQRT * 10;
+    } ;
   double *pdSize = NULL ;
 
   // for every natural boundary
@@ -12562,7 +12572,11 @@ SmBoolean bDebugMe = FALSE ;
 
            // large 1st derivatives are not singular
            if     (dDomainLen * dSpeed > sApproxTol3d) { bApproxSingular = FALSE ; bSingular = FALSE ; }
-           else if(dDomainLen * dSpeed > dDerivTol   ) { bSingular       = FALSE ; }
+           else
+             {
+               sm_KnowSize() ;
+               if (dDomainLen * dSpeed > dDerivTol) { bSingular = FALSE ; }
+             }
 
            // quit as soon as the edge is found NotSingular
            if(   !bSingular

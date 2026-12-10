@@ -270,6 +270,16 @@ SmApiStatus SmApiBooleanUnion
 {
     SER( SmApiValidateBooleanOperands( pBrep1, pBrep2, SM_BO_UNION, rpResult ) );
 
+    // closed solids apart from each other unite without a boolean: pBrep1
+    // takes a copy of pBrep2, which is deleted, as the boolean would
+    {
+      SmTArray<SmBrep*> sApart;
+      sApart.Add( pBrep2 );
+      sApart.Add( pBrep1 );
+      if( SmMerge::UniteSolidsApart( sApart, rpResult ) == SM_SUCCESS )
+        { return SM_SUCCESS; }
+    }
+
 #if SM_DEBUG_CODE
   SmBoolean bDebugMe = FALSE;
   if(bDebugMe)
@@ -2368,6 +2378,85 @@ SmApiStatus SmApiChamferEdgesTwoDistances
     return SM_SUCCESS;
 
 } // SmApiChamferEdgesTwoDistances
+
+/*******************************************************************//**
+PURPOSE --- Round edges setting each of an edge's two faces back by a distance of its own
+
+NOTES ---   smlib-rs. The fillet solver SmTwoSetbackFS: a law per face (SmFilletLaw's second law)
+            gives its setback, the distance from the edge at which the round meets it. Where the
+            angle between the faces changes along the edge, no circle touches both faces at those
+            setbacks, so the section is a blend curve: tangent to each face at its rail
+            (lContinuity 2 or 3 match curvature too).
+***********************************************************************/
+SmApiStatus SmApiFilletEdgesTwoDistances
+(
+    SmBrep* pBrep,
+    SmTArray<SmEdge*>& rEdges,
+    SmTArray<SmFace*>& rRefFaces,
+    SmTArray<double>& rDistances1,
+    SmTArray<double>& rDistances2,
+    ULONG lContinuity,
+    double dThumbweight
+)
+{
+    if( !pBrep || rEdges.GetSize() < 1 )
+        return SM_ERR_INVALID_INPUT;
+    const ULONG lCount = rEdges.GetSize();
+    if( rRefFaces.GetSize() != lCount || rDistances1.GetSize() != lCount || rDistances2.GetSize() != lCount )
+        return SM_ERR_INVALID_INPUT;
+
+    const SmContext* pContext = SmApiGetOrCreateContext();
+    // the laws outlive the executive that holds them
+    SmTArray<SmFilletLaw*> sLaws;
+    SmObjsDelete<SmFilletLaw*> sDeleteLaws( &sLaws );
+    SmTArray<double> sRadii;
+    SmTArray<SmFilletSurfaceGeneratorType> sXSectTypes;
+    SmTArray<SmFilletSolverType> sRadiusTypes;
+    for( ULONG i = 0; i < lCount; i++ )
+    {
+        SmEdge* pEdge = rEdges[i];
+        SmEdgeuse* pEU = pEdge ? pEdge->GetBlendEdgeuse() : NULL;
+        if( !pEU || !pEU->GetRadial() )
+            return SM_ERR_INVALID_INPUT;
+        // the solver sets pEU's face back by the law, its radial's by the second law
+        SmFace* pFaceA = pEU->GetFace();
+        SmFace* pFaceB = pEU->GetRadial()->GetFace();
+        if( rRefFaces[i] != pFaceA && rRefFaces[i] != pFaceB )
+            return SM_ERR_INVALID_INPUT;
+        const double dSetbackA = rRefFaces[i] == pFaceA ? rDistances1[i] : rDistances2[i];
+        const double dSetbackB = rRefFaces[i] == pFaceA ? rDistances2[i] : rDistances1[i];
+        if( !SmFilletExecutive::IsRadiusSupported( dSetbackA, pBrep->GetTolerance() )
+            || !SmFilletExecutive::IsRadiusSupported( dSetbackB, pBrep->GetTolerance() ) )
+            return SM_ERR_INVALID_INPUT;
+
+        SmLinearFilletLaw* pLaw = new( *pContext ) SmLinearFilletLaw( dSetbackA, dSetbackA );
+        pLaw->SetSecondLaw( new( *pContext ) SmLinearFilletLaw( dSetbackB, dSetbackB ) );
+        sLaws.Add( pLaw );
+        sRadii.Add( smos_Max( dSetbackA, dSetbackB ) );
+        sXSectTypes.Add( SM_FSG_BLEND_CURVE );
+        sRadiusTypes.Add( SM_FS_VARIABLE_RADIUS );
+    }
+
+    SmFilletExecutive sFilExec( *pContext, pBrep );
+    sFilExec.SetDoGlobalMerge( TRUE );
+
+    SER( sFilExec.SetFilletParameters( pBrep, rEdges,
+                                       sXSectTypes, sRadiusTypes,
+                                       sRadii, &sLaws,
+                                       -1.0, -1.0, -1.0, -1.0,
+                                       lContinuity, dThumbweight ) );
+
+    SER( sFilExec.DoFillet() );
+
+    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+
+#ifdef SM_ASSERT_VALID
+    SM_ASSERT_VALID( pBrep );
+#endif
+
+    return SM_SUCCESS;
+
+} // SmApiFilletEdgesTwoDistances
 
 /*******************************************************************//**
 PURPOSE --- Variable-radius fillet (linear law from start to end radius)

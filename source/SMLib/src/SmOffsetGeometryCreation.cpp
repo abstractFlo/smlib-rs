@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************//**
 * FILE NAME --- SmOffsetGeometryCreation.cpp 
@@ -1884,7 +1885,55 @@ SmBoolean bDebugMe = FALSE;
                                                       &sSurface2UVCurves, 
                                                       NULL, NULL));
 #endif // no SM_VALIDATE_INTERSECTORS
-  
+
+  // two planes meet in a line that SmPlane::IntersectWithPlane gives without UV trim curves: on each
+  // plane that is the line between its ends mapped into the plane's parameters, which keeps the
+  // 3D line's parameterization as both are linear
+  if (   pExtSurface1->GetType() == SmPlane_TYPE
+      && pExtSurface2->GetType() == SmPlane_TYPE)
+    {
+      const SmPlane      * apPlanes[2]   = { (const SmPlane *)pExtSurface1, (const SmPlane *)pExtSurface2 };
+      SmTArray<SmCurve*> * apUVCurves[2] = { &sSurface1UVCurves, &sSurface2UVCurves };
+      for (ii = 0; ii < s3DCurves.GetSize(); ii++)
+        {
+          SmCurve * p3DCurve = s3DCurves[ii];
+          if (   p3DCurve == NULL
+              || p3DCurve->IsDegenerate()
+              || sSurface1UVCurves.GetSize() <= ii
+              || sSurface2UVCurves.GetSize() <= ii)
+            { continue; }
+          SmExtent1d sInterval = p3DCurve->GetNaturalInterval();
+          SmPoint3d  sStart, sEnd;
+          SER(p3DCurve->EvaluatePoint(sInterval.GetMin(), sStart));
+          SER(p3DCurve->EvaluatePoint(sInterval.GetMax(), sEnd));
+          for (ULONG lSide = 0; lSide < 2; lSide++)
+            {
+              if ((*apUVCurves[lSide])[ii] != NULL)
+                { continue; }
+              SmPoint2d sStartUV, sEndUV;
+              SER(apPlanes[lSide]->ProjectPointToUVDomain(sStart, sStartUV));
+              SER(apPlanes[lSide]->ProjectPointToUVDomain(sEnd, sEndUV));
+              if (sStartUV.DistanceBetween(sEndUV) <= SM_EFF_ZERO)
+                { continue; }
+              SmBSplineCurve * pUVLine = NULL;
+              SER(SmBSplineCurve::CreateLineSegment(crContext, 2,
+                                                    SmPoint3d(sStartUV.x, sStartUV.y, 0.0),
+                                                    SmPoint3d(sEndUV.x, sEndUV.y, 0.0),
+                                                    pUVLine));
+              NER(pUVLine);
+              SmExtent1d sUVInterval = pUVLine->GetNaturalInterval();
+              if (   smos_Fabs(sUVInterval.GetMin() - sInterval.GetMin()) > SM_EFF_ZERO
+                  || smos_Fabs(sUVInterval.GetMax() - sInterval.GetMax()) > SM_EFF_ZERO)
+                {
+                  // a 3D line not on [0, 1]: left to the error below as before
+                  SmObjDelete sCleanUVLine(pUVLine);
+                  continue;
+                }
+              (*apUVCurves[lSide])[ii] = pUVLine;
+            }
+        }
+    }
+
   // Now see if we have an intersection curve that has proper trimming
 
   // locals for

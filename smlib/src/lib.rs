@@ -20,6 +20,10 @@
 //! thread (or through the graveyard), and `into_raw` forgets it when SMLib took it over. Unsafe
 //! code that relies on more than that says so in a `SAFETY:` comment of its own.
 
+mod analytic;
+mod mesher;
+
+pub use analytic::{Analytic, Frame};
 use smlib_sys as ffi;
 
 use std::collections::HashMap;
@@ -411,6 +415,18 @@ impl Brep {
         check(unsafe { ffi::cs_chamfer_two_distances(self.mut_ptr(), raw.as_ptr(), faces.as_ptr(), raw.len(), first.as_ptr(), second.as_ptr()) })
     }
 
+    /// Rounds the edges, each edge's reference face set back by `first` and its other face by
+    /// `second` all along the edge, also where the angle between them changes along it: a blend
+    /// curve tangent to both faces (G1, or G2/G3 by `continuity`). Any edge between two faces.
+    pub fn fillet_two_distances(&mut self, edges: &[EdgeHandle], reference_faces: &[FaceHandle], first: &[f64], second: &[f64], continuity: u32, thumbweight: f64) -> Result<()> {
+        if reference_faces.len() != edges.len() || first.len() != edges.len() || second.len() != edges.len() {
+            return Err(Error::new("fillet_two_distances: one face and two distances per edge"));
+        }
+        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        let faces: Vec<_> = reference_faces.iter().map(|face| face.0).collect();
+        check(unsafe { ffi::cs_fillet_two_distances(self.mut_ptr(), raw.as_ptr(), faces.as_ptr(), raw.len(), first.as_ptr(), second.as_ptr(), continuity, thumbweight) })
+    }
+
     /// Keeps the side of the plane its normal points away from.
     pub fn cut(&mut self, point: Point, normal: Vector) -> Result<()> {
         check(unsafe { ffi::cs_cut(self.mut_ptr(), point.as_ptr(), normal.as_ptr()) })
@@ -477,7 +493,24 @@ impl Brep {
         made(unsafe { ffi::cs_offset(self.ptr(), distance, extended as c_int, self_intersection as c_int, &mut raw) }, raw)
     }
 
+    /// The body's mesh. A body whose faces are all planes, cones, cylinders, spheres or tori is meshed
+    /// by this crate's own mesher (mesher.rs), closed along every edge, in closed form on the exact
+    /// surfaces; any other body, one that mesher does not cover, or triangles bounded in length or
+    /// shape, by SMLib's tessellator.
     pub fn tessellate(&self, quality: &Tessellation) -> Result<Mesh> {
+        match self.tessellate_by_mesher(quality) {
+            Some(mesh) => Ok(mesh),
+            None => self.tessellate_by_kernel(quality),
+        }
+    }
+
+    /// The body's mesh from this crate's own mesher alone: None for a body it does not cover.
+    pub fn tessellate_by_mesher(&self, quality: &Tessellation) -> Option<Mesh> {
+        mesher::tessellate(self, quality).map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
+    }
+
+    /// The body's mesh from SMLib's tessellator, whatever its faces.
+    pub fn tessellate_by_kernel(&self, quality: &Tessellation) -> Result<Mesh> {
         let mut raw = ptr::null_mut();
         let mut failed = 0usize;
         check(unsafe {
@@ -494,7 +527,7 @@ impl Brep {
             )
         })?;
         let raw = NonNull::new(raw).ok_or_else(|| Error::new("the kernel returned no mesh"))?;
-        Ok(Mesh { raw, failed_faces: failed })
+        Ok(Mesh { storage: MeshStorage::Kernel(raw), failed_faces: failed })
     }
 
     pub fn tessellate_boundaries(&self, angle_deg: f64, allow_partial: bool) -> Result<BoundaryLines<'_>> {
@@ -1026,6 +1059,48 @@ impl Surface<'_> {
         let mut distance = 0.0;
         check(unsafe { ffi::cs_surface_closest_point(self.raw, point.as_ptr(), closest.as_mut_ptr(), uv.as_mut_ptr(), &mut has_uv, &mut distance) })?;
         Ok((closest, if has_uv != 0 { Some(uv) } else { None }, distance))
+    }
+
+    /// The exact shape behind a plane, cone or cylinder, sphere or torus, also where SMLib keeps it as
+    /// a general surface of revolution or extrusion; None for other surfaces.
+    pub fn analytic(&self) -> Option<Analytic> {
+        let mut frame = [0.0; 12];
+        let mut sizes = [0.0; 2];
+        let kind = unsafe { ffi::cs_surface_analytic(self.raw, frame.as_mut_ptr(), sizes.as_mut_ptr()) };
+        let frame = Frame {
+            origin: [frame[0], frame[1], frame[2]],
+            x: [frame[3], frame[4], frame[5]],
+            y: [frame[6], frame[7], frame[8]],
+            z: [frame[9], frame[10], frame[11]],
+        }
+        .normalized();
+        match kind {
+            1 => Some(Analytic::Plane(frame)),
+            2 => Some(Analytic::Cone { frame, radius: sizes[0], slope: sizes[1] }),
+            3 => Some(Analytic::Sphere { frame, radius: sizes[0] }),
+            4 => Some(Analytic::Torus { frame, major: sizes[0], minor: sizes[1] }),
+            // a profile on a line or a circle turned about an axis (rounds) or swept straight
+            // (sketches): told from points across the surface
+            5 => analytic::revolved(frame, &self.samples()?),
+            6 => analytic::extruded(frame.z, &self.samples()?),
+            _ => None,
+        }
+    }
+
+    /// Points on the lines of constant u and of constant v through the middle of the surface's
+    /// domain, 7 on each: of a surface swept along one of its parameters (turned or extruded), one
+    /// line holds 7 points of its profile, the other repeats the profile's middle point.
+    fn samples(&self) -> Option<Vec<Point>> {
+        const ACROSS: usize = 7;
+        let (low, high) = self.uv_domain();
+        let middle = [0.5 * (low[0] + high[0]), 0.5 * (low[1] + high[1])];
+        let mut samples = Vec::with_capacity(2 * ACROSS);
+        for step in 0..ACROSS {
+            let share = step as f64 / (ACROSS - 1) as f64;
+            samples.push(self.evaluate(low[0] + (high[0] - low[0]) * share, middle[1]).ok()?);
+            samples.push(self.evaluate(middle[0], low[1] + (high[1] - low[1]) * share).ok()?);
+        }
+        Some(samples)
     }
 
     pub fn is_periodic(&self) -> (bool, bool) {
@@ -1634,55 +1709,93 @@ pub fn create_helix(origin: Point, height: f64, radius_start: f64, radius_end: f
 // ---------------------------------------------------------------------------------------------
 // meshes
 
-/// A tessellation's arrays (shim CsMesh): plain data, any thread may read it.
+/// A tessellation's arrays: plain data, any thread may read it.
 pub struct Mesh {
-    raw: NonNull<ffi::CsMesh>,
+    storage: MeshStorage,
     pub failed_faces: usize,
 }
 
-// SAFETY: a mesh is plain arrays owned by the shim's CsMesh, not tied to a thread's SMLib context,
-// and only read after it is built
+/// Where a mesh's arrays live: in the shim's CsMesh (SMLib's tessellator) or here (mesher.rs).
+enum MeshStorage {
+    Kernel(NonNull<ffi::CsMesh>),
+    Own(mesher::MeshArrays),
+}
+
+// SAFETY: a mesh is plain arrays, owned here or by the shim's CsMesh, not tied to a thread's SMLib
+// context, and only read after it is built
 unsafe impl Send for Mesh {}
 // SAFETY: see Send: nothing changes a mesh after it is built
 unsafe impl Sync for Mesh {}
 
 impl Drop for Mesh {
     fn drop(&mut self) {
-        unsafe { ffi::cs_mesh_free(self.raw.as_ptr()) }
+        if let MeshStorage::Kernel(raw) = self.storage {
+            unsafe { ffi::cs_mesh_free(raw.as_ptr()) }
+        }
     }
+}
+
+/// `count` items at `data`, or none.
+///
+/// # Safety
+///
+/// `data` points at `count` items that live at least as long as the returned slice.
+unsafe fn shim_slice<'a, T>(data: *const T, count: usize) -> &'a [T] {
+    // SAFETY: as the caller promises
+    if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, count) } }
 }
 
 impl Mesh {
     /// x, y, z per point
     pub fn points(&self) -> &[f32] {
-        let mut data = ptr::null();
-        let count = unsafe { ffi::cs_mesh_points(self.raw.as_ptr(), &mut data) };
-        // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
-        if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, count) } }
+        match &self.storage {
+            MeshStorage::Own(arrays) => &arrays.points,
+            MeshStorage::Kernel(raw) => {
+                let mut data = ptr::null();
+                let count = unsafe { ffi::cs_mesh_points(raw.as_ptr(), &mut data) };
+                // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
+                unsafe { shim_slice(data, count) }
+            }
+        }
     }
 
     /// x, y, z per polygon corner: the normal of the polygon's own face there
     pub fn normals(&self) -> &[f32] {
-        let mut data = ptr::null();
-        let count = unsafe { ffi::cs_mesh_normals(self.raw.as_ptr(), &mut data) };
-        // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
-        if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, count) } }
+        match &self.storage {
+            MeshStorage::Own(arrays) => &arrays.normals,
+            MeshStorage::Kernel(raw) => {
+                let mut data = ptr::null();
+                let count = unsafe { ffi::cs_mesh_normals(raw.as_ptr(), &mut data) };
+                // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
+                unsafe { shim_slice(data, count) }
+            }
+        }
     }
 
     /// [corner count, point indices..., corner count, ...]
     pub fn stream(&self) -> &[i32] {
-        let mut data = ptr::null();
-        let count = unsafe { ffi::cs_mesh_stream(self.raw.as_ptr(), &mut data) };
-        // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
-        if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, count) } }
+        match &self.storage {
+            MeshStorage::Own(arrays) => &arrays.stream,
+            MeshStorage::Kernel(raw) => {
+                let mut data = ptr::null();
+                let count = unsafe { ffi::cs_mesh_stream(raw.as_ptr(), &mut data) };
+                // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
+                unsafe { shim_slice(data, count) }
+            }
+        }
     }
 
     /// each polygon's face (index in the body's faces), -1 where it has none
     pub fn face_ids(&self) -> &[i32] {
-        let mut data = ptr::null();
-        let count = unsafe { ffi::cs_mesh_face_ids(self.raw.as_ptr(), &mut data) };
-        // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
-        if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, count) } }
+        match &self.storage {
+            MeshStorage::Own(arrays) => &arrays.face_ids,
+            MeshStorage::Kernel(raw) => {
+                let mut data = ptr::null();
+                let count = unsafe { ffi::cs_mesh_face_ids(raw.as_ptr(), &mut data) };
+                // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
+                unsafe { shim_slice(data, count) }
+            }
+        }
     }
 }
 

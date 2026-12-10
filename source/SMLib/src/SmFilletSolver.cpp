@@ -2925,6 +2925,7 @@ int iDebugLevel = m_crFilletSolver.DebugLevel();
     {
       (*pOptJacobian)[0][0] = m_vPlaneABC.Dot(sDUF);
       (*pOptJacobian)[0][1] = m_vPlaneABC.Dot(sDVF);
+      SER(m_crFilletSolver.LoadPlaneRowExtras(crX, m_vPlaneABC, *pOptJacobian));
     }
 
   // bFoundAnswer is currently based on all but the 1st row of rF values

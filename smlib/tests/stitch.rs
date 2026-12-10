@@ -44,7 +44,8 @@ fn read(name: &str) -> Brep {
 
 /// usd-brep issue #38: a cutter whose faces meet within 11 µm, stitched and turned as the issue's
 /// reproduction does, meshes closed with its volume, and a ring cut by it loses the volume the
-/// cutter takes out of it (108.40 mm³, as the same cutter fitted through 1350 points removes).
+/// cutter takes out of it (108.40 mm³, as the same cutter fitted through 1350 points removes) and
+/// meshes closed with what is left.
 #[test]
 fn cutter_with_tolerant_edges_meshes_and_cuts() {
     thread::start();
@@ -61,12 +62,14 @@ fn cutter_with_tolerant_edges_meshes_and_cuts() {
     assert!((meshed - volume).abs() < 0.001 * volume, "the cutter meshes as {meshed} mm³ against {volume}");
 
     let ring = read("neck-ring-band");
-    let (ring_meshed, _) = measure(&ring);
+    let ring_volume = ring.volume(1e-6).unwrap();
     let cut = boolean_difference(ring, cutter).unwrap();
     assert!(cut.is_manifold_solid());
+    let cut_volume = cut.volume(1e-6).unwrap();
     let (cut_meshed, open) = measure(&cut);
     assert_eq!(open, 0, "the cut ring meshes open");
-    let removed = ring_meshed - cut_meshed;
+    assert!((cut_meshed - cut_volume).abs() < 0.001 * cut_volume, "the cut ring meshes as {cut_meshed} mm³ against {cut_volume}");
+    let removed = ring_volume - cut_volume;
     assert!((removed - 108.40).abs() < 0.1, "the cut removes {removed} mm³, not 108.40");
 }
 

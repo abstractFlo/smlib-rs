@@ -10,6 +10,7 @@
 
 #include "StdAfx.h"
 #include <nurbs.h>
+#include <vector>
 #include <SmBSplineCurve.h>
 #include <SmBSplineSurface.h>
 #include <SmGraphicsNLib.h>
@@ -2990,6 +2991,175 @@ static SmVector3d sm_AlongNeighbourBoundary(const SmVector3d & crCrossTangent,
 }
 
 /*******************************************************************//**
+PURPOSE: Derivative of a cross tangent field at dParam by finite differences,
+    one sided (second order) at the ends of its interval.
+***********************************************************************/
+static SmStatus sm_CrossTangentDerivative
+  (const SmTangentField & crField,     // in : cross tangent field
+   double                 dParam,      // in : where
+   SmVector3d           & rDerivative) // out: d(field)/d(param)
+{
+  SmExtent1d sIvl  = crField.GetNaturalInterval();
+  double     dStep = 1.0e-5 * sIvl.GetLength();
+  SmPoint3d  sA, sB, sC;
+  if (dParam - dStep < sIvl.GetMin())
+    {
+      SER(crField.EvaluatePoint(dParam,             sA));
+      SER(crField.EvaluatePoint(dParam + dStep,     sB));
+      SER(crField.EvaluatePoint(dParam + 2.0*dStep, sC));
+      rDerivative = (sB*4.0 - sA*3.0 - sC) / (2.0*dStep);
+    }
+  else if (dParam + dStep > sIvl.GetMax())
+    {
+      SER(crField.EvaluatePoint(dParam,             sA));
+      SER(crField.EvaluatePoint(dParam - dStep,     sB));
+      SER(crField.EvaluatePoint(dParam - 2.0*dStep, sC));
+      rDerivative = (sA*3.0 - sB*4.0 + sC) / (2.0*dStep);
+    }
+  else
+    {
+      SER(crField.EvaluatePoint(dParam - dStep, sA));
+      SER(crField.EvaluatePoint(dParam + dStep, sB));
+      rDerivative = (sB - sA) / (2.0*dStep);
+    }
+  return SM_SUCCESS;
+} // end sm_CrossTangentDerivative
+
+/*******************************************************************//**
+PURPOSE: Approximate a cross tangent field along a patch boundary by a
+    piecewise cubic (C1) BSpline whose values stay in the neighbor surface's
+    tangent plane: each Hermite span is split until, at samples inside it,
+    the part of the approximation leaving that plane, measured against its
+    part across the boundary, is below dMaxKinkRadians, and the
+    approximation is within a small fraction of the field's own length.
+
+NOTES:
+    A measure relative to the field's length, unlike SmCurve::ApproximateCurve's
+    3D distance, holds the patch tangent where the field shrinks to zero,
+    as it does towards the point side of a 3-sided corner patch.
+***********************************************************************/
+static SmStatus sm_ApproximateCrossTangents
+  (const SmContext        & crContext,        // in : context for new object construction
+   const SmTangentField   & crField,          // in : cross tangent field
+   const SmCurve          & crBoundary,       // in : 3D boundary curve, same parameterization as crField
+   const SmBSplineCurve   & crUVCurve,        // in : boundary's UV curve on crSurface, same parameterization
+   const SmSurface        & crSurface,        // in : neighbor surface
+   const SmTArray<double> & crBreaks,         // in : unique params the approximation passes through exactly
+   double                   dMaxKinkRadians,  // in : max angle of the approximation out of the tangent plane
+   SmBSplineCurve        *& rpNewCurve)       // out: the approximation
+{
+  rpNewCurve = NULL;
+
+  static constexpr ULONG  lSamples       = 7;
+  static constexpr ULONG  lMaxSplits     = 24;
+  static constexpr double dMaxDeviation  = 0.05;  // of the field's length, along the plane
+
+  SmExtent1d sIvl     = crField.GetNaturalInterval();
+  double     dMinSpan = sIvl.GetLength() * 1.0e-7;
+  double     dSinMax  = sin(dMaxKinkRadians);
+
+  SmTArray<SmPoint3d> sControlPoints;
+  SmTArray<double>    sKnots;
+  SmTArray<ULONG>     sMultiplicities;
+
+  struct Span { double dStart, dEnd; ULONG lDepth; };
+  std::vector<Span> sPending;
+
+  // the spans between the breaks, last one first so the stack pops them in order
+  for (ULONG ii=crBreaks.GetSize()-1; ii>0; ii--)
+    {
+      if (crBreaks[ii] - crBreaks[ii-1] > dMinSpan)
+        { sPending.push_back(Span{crBreaks[ii-1], crBreaks[ii], 0}); }
+    }
+
+  while (!sPending.empty())
+    {
+      Span sSpan = sPending.back();
+      sPending.pop_back();
+
+      double     dLength = sSpan.dEnd - sSpan.dStart;
+      SmPoint3d  sStart, sEnd;
+      SmVector3d sStartDeriv, sEndDeriv;
+      SER(crField.EvaluatePoint(sSpan.dStart, sStart));
+      SER(crField.EvaluatePoint(sSpan.dEnd,   sEnd));
+      SER(sm_CrossTangentDerivative(crField, sSpan.dStart, sStartDeriv));
+      SER(sm_CrossTangentDerivative(crField, sSpan.dEnd,   sEndDeriv));
+
+      SmPoint3d sBezier[4] = { sStart,
+                               sStart + sStartDeriv * (dLength/3.0),
+                               sEnd   - sEndDeriv   * (dLength/3.0),
+                               sEnd };
+
+      SmBoolean bPasses = TRUE;
+      if (sSpan.lDepth < lMaxSplits && dLength > dMinSpan)
+        {
+          for (ULONG jj=1; jj<=lSamples && bPasses; jj++)
+            {
+              double dT    = (double)jj / (double)(lSamples+1);
+              double dS    = 1.0 - dT;
+              double dParam = sSpan.dStart + dT*dLength;
+
+              SmVector3d sApprox =   sBezier[0]*(dS*dS*dS)      + sBezier[1]*(3.0*dS*dS*dT)
+                                   + sBezier[2]*(3.0*dS*dT*dT)  + sBezier[3]*(dT*dT*dT);
+              SmPoint3d  sTrue;
+              SER(crField.EvaluatePoint(dParam, sTrue));
+
+              SmPoint3d  sUV3d;
+              SER(crUVCurve.EvaluatePoint(dParam, sUV3d));
+              SmVector3d sNormal;
+              SER(crSurface.EvaluateNormal(SmPoint2d(sUV3d.x, sUV3d.y), TRUE, TRUE, sNormal));
+
+              SmVector3d sBoundaryPV[2];
+              SER(crBoundary.Evaluate(dParam, 1, TRUE, sBoundaryPV, TRUE));
+              SmVector3d sAlong = sBoundaryPV[1];
+              if (sAlong.Unitize(FALSE) != SM_SUCCESS)
+                { continue; }
+
+              SmVector3d sAcross     = sApprox - sAlong * sApprox.Dot(sAlong);
+              double     dAcross     = sAcross.Length();
+              double     dOutOfPlane = smos_Fabs(sApprox.Dot(sNormal));
+              double     dTrueLength = sTrue.Length();
+
+              if (   dOutOfPlane > dSinMax * dAcross
+                  || (sApprox - sTrue).Length() > dMaxDeviation * dTrueLength)
+                { bPasses = FALSE; }
+            }
+        }
+
+      if (!bPasses)
+        {
+          double dMid = sSpan.dStart + 0.5*dLength;
+          sPending.push_back(Span{dMid,         sSpan.dEnd, sSpan.lDepth+1});
+          sPending.push_back(Span{sSpan.dStart, dMid,       sSpan.lDepth+1});
+          continue;
+        }
+
+      // append the span as a Bezier segment: interior knots of multiplicity 3 keep it C1
+      if (sKnots.GetSize() == 0)
+        {
+          sControlPoints.Add(sBezier[0]);
+          sKnots.Add(sSpan.dStart);
+          sMultiplicities.Add(4);
+        }
+      else
+        { sMultiplicities[sMultiplicities.GetSize()-1] = 3; }
+      sControlPoints.Add(sBezier[1]);
+      sControlPoints.Add(sBezier[2]);
+      sControlPoints.Add(sBezier[3]);
+      sKnots.Add(sSpan.dEnd);
+      sMultiplicities.Add(4);
+    }
+
+  if (sKnots.GetSize() < 2)
+    { SER(SM_ERR); }
+
+  SER(SmBSplineCurve::CreateCanonical(crContext, 3, 3,
+                                      sControlPoints, SM_CF_UNSPECIFIED, sMultiplicities, sKnots,
+                                      SM_KT_UNSPECIFIED, NULL, NULL, rpNewCurve));
+  return SM_SUCCESS;
+} // end sm_ApproximateCrossTangents
+
+/*******************************************************************//**
 PURPOSE: Create a corner blend surface given this ordered and oriented
     set of 3D curves and a set of associated UV curves and Surfaces to define
     the cross tangency requirements. 
@@ -3258,15 +3428,8 @@ SmBoolean bDebugMe = FALSE ;
                   // build an approximate piecewise hermite curve to the crossTangent curve
                   SmTArray<double> sKnots;
                   pBoundaryCurve->GetKnots(sKnots);
-                  double dMaxGap3d;
-                  SER(pTF->ApproximateCurve(crContext,
-                                            sKnots,
-                                            dTangencyTolRadians,   
-                                            dMaxGap3d,
-                                            pTanCurve,
-                                            TRUE,     // in : bOptCreateAnalytics      
-                                            FALSE,    // in : bOptMatchParameterization
-                                            FALSE)) ; // in : bJustCopyBSplines        
+                  SER(sm_ApproximateCrossTangents(crContext, *pTF, *pBoundaryCurve, *sUVCurves[ii], *crSurfaces[ii],
+                                                  sKnots, smos_Min(dTangencyTolRadians, SM_DEG2RAD(0.1)), pTanCurve));
 
 #ifdef SM_DEBUG_CODE
                   if (bDebugMe) 

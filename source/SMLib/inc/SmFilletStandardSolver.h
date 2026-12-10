@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmFilletStandardSolver.h 
@@ -391,6 +392,83 @@ public:
     SM_COMMON( SmVariableRadiusFS, SmCurveBasedFS, SmVariableRadiusFS_TYPE );
 
 } ; // end class SmVariableRadiusFS
+
+/*******************************************************************//**
+PURPOSE: smlib-rs: a round that meets each face at a distance of its own
+     from the edge, its setback: the law gives the first face's setback,
+     its second law the second face's.
+
+NOTES: Where the faces meet at a varying angle, no circle touches both
+     faces at those setbacks, so the round is not circular: its section
+     runs from the rail on the first face to the rail on the second, at
+     right angles to each face's normal there, the normals meeting in the
+     centre at a radius of their own (rA, rB).
+     The solve has the unknowns [u1 v1 u2 v2 t s rA rB]: the rails
+     P = Surf1(u1,v1) and Q = Surf2(u2,v2), their feet on the edge
+     C(t) and C(s), and the radii. Its equations:
+       P + rA*nP - Q - rB*nQ = 0                 (3: the centre)
+       C'(t).(P - C(t)) = 0,  |P - C(t)| = dA(t)  (P's setback)
+       C'(s).(Q - C(s)) = 0,  |Q - C(s)| = dB(s)  (Q's setback)
+     The offset surfaces are offset by rA and rB, so that both run
+     through the centre, which the tracer follows.
+     m_adUserDoubles holds [t s rA rB].
+***********************************************************************/
+class SM_EXPORT SmTwoSetbackFS : public SmVariableRadiusFS
+{
+public:
+    virtual ~SmTwoSetbackFS();
+
+    SmTwoSetbackFS(const SmContext & crContext,
+                   double            dThisApproxTol3d,
+                   double            dAngleTolerance,
+                   double            dTangencyTolerance,
+                   SmEdgeuse       * pEdgeuse,
+                   SmFilletLaw     & rFilletLaw); // with its second law
+
+    virtual SmBoolean OffsetRadiiCanChange() { return TRUE; }
+
+    virtual ULONG GetJacobianSize() const;
+
+    virtual void GetName(TCHAR * pcMyName, size_t lMyNameAllocLen) { smos_WStrCpy(pcMyName,lMyNameAllocLen,_T("SmTwoSetbackFS")); }
+
+    virtual SmStatus LoadJacobian(ULONG                  & rlNumEquations,
+                                  ULONG                  & rlNumParameters,
+                                  ULONG                    lRailIndex,
+                                  SmSurface             *& rpSurface1,
+                                  ULONG                  & rlSurf1Offset,
+                                  SmSurface             *& rpSurface2,
+                                  ULONG                  & rlSurf2Offset,
+                                  const SmTArray<double> & crX,
+                                  SmTArray<double>       & rF,
+                                  SmMatrix               * pOptJacobian,
+                                  SmBoolean              & rbFoundAnswer);
+
+    virtual SmStatus LoadInitialValues(ULONG               & rbDoSurf2Calcs,
+                                       ULONG                 lRailIndex,
+                                       const SmSurface     & crSurface1,
+                                       ULONG                 lSurface1Index,
+                                       SmSurface         *&  pSurface2,
+                                       ULONG               & rlSurface2Index,
+                                       SmExtentNd          & rIntervals,
+                                       SmTArray<SmBoolean> & rPeriodicities,
+                                       SmTArray<double>    & rGuessT);
+
+    virtual SmStatus SetupOffsetValues(const SmTsectPnt & rTsectPnt,
+                                       double           * pdOffsetDist = NULL);
+
+    virtual SmStatus LoadPlaneRowExtras(const SmTArray<double> & crX,
+                                        const SmVector3d       & crPlane,
+                                        SmMatrix               & rJacobian);
+
+    SM_COMMON( SmTwoSetbackFS, SmVariableRadiusFS, SmTwoSetbackFS_TYPE );
+
+protected:
+    SmStatus FootOnEdge(const SmPoint3d & crPoint, double dGuess, double & rdParameter);
+    SmStatus EvaluateRail(ULONG lSurface, const SmPoint2d & crUV, SmPoint3d & rRail, SmVector3d & rNormal);
+
+    SmVector3d m_sFirstNormal;  // surface 0's normal at the last LoadJacobian() rail, to the round's side
+
+} ; // end class SmTwoSetbackFS
 
 #endif // !__SMFILLETSTANDARDSOLVER_H__
 

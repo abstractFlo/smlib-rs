@@ -150,6 +150,18 @@ public:
     SmNewMarkAndLock     & rMark                 ///< [in ]: specify mark for target objects (incremented)    <br>
   );
 
+  // ShellTraversal() breadth first, stopped once every target vertex is marked: then rbReachedAll is
+  //  TRUE and every target is marked as ShellTraversal() would mark it; otherwise the marks are partial.
+  //  side-effect: increment eMarkType mark value
+  SmStatus ShellTraversalReaching
+  (
+    SmVertex                  * pStartVertex,     ///< [in ]: target vertex                                    <br>
+    SmShell                   * pShellToTraverse, ///< [in ]: target shell                                     <br>
+    const SmTArray<SmVertex*> & crTargets,        ///< [in ]: vertices to reach                                <br>
+    SmBoolean                 & rbReachedAll,     ///< [out]: TRUE = every target vertex is marked             <br>
+    SmNewMarkAndLock          & rMark             ///< [in ]: specify mark for target objects (incremented)    <br>
+  );
+
   // Determine whether a closed collection of Faceuses is inner or outer.
   static SmStatus IsInnerShell
   ( 
