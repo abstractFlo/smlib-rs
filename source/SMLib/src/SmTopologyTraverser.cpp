@@ -978,8 +978,14 @@ static SmStatus sm_ShellConnectivity
    SmShell              * pShellToTraverse,      // in : target shell
    SmTArray<SmEdgeuse*> * pOptEdgeusesTouched,   // out: optional list of edgeuses in this shell (not marked)
    SmTArray<SmFaceuse*> * pOptFaceusesTouched,   // out: optional list of faces in this shell (get marked)
-   SmNewMarkAndLock     & rMark)                 // in : specify mark for target objects  (not incremented)
+   SmNewMarkAndLock     & rMark,                 // in : specify mark for target objects  (not incremented)
+   const SmTArray<SmVertex*> * pOptTargets = NULL, // in : smlib-rs: vertices whose marking ends the traversal, breadth first
+   SmBoolean            * pbReachedAll = NULL)   // out: TRUE = every one of pOptTargets got marked
 {
+  ULONG lHead    = 0 ;
+  ULONG lMissing = pOptTargets ? pOptTargets->GetSize() : 0 ;
+  if ( pbReachedAll ) { *pbReachedAll = pOptTargets && lMissing == 0 ; }
+  if ( pOptTargets && lMissing == 0 ) { return SM_SUCCESS ; }
 
   // mark the start vertex
   pStartVertexuse->Mark(rMark.GetMarkType());
@@ -1002,11 +1008,16 @@ static SmStatus sm_ShellConnectivity
   SmTArray<SmVertex*>    sVertices(16,sVData);
 
   // while the recursion stack contains vertexuses objects
-  while (sRecursionStack.GetSize() > 0) 
+  while (pOptTargets ? lHead < sRecursionStack.GetSize() : sRecursionStack.GetSize() > 0) 
     {
       // get the current recusionStack target vertexuse - pop the stack
-      SmVertexuse *pCurrVertexuse = sRecursionStack.GetLast();
-      sRecursionStack.RemoveLast();
+      SmVertexuse *pCurrVertexuse ;
+      if ( pOptTargets ) { pCurrVertexuse = sRecursionStack[ lHead++ ] ; }
+      else
+        {
+          pCurrVertexuse = sRecursionStack.GetLast();
+          sRecursionStack.RemoveLast();
+        }
 
       // refresh the Faceuse list
       sFaceuses.ReSet(); 
@@ -1085,6 +1096,16 @@ SmBoolean bDebugMe = FALSE;
         {
           // mark the CurrVertexuse->Vertex 
           pV1->Mark(rMark.GetMarkType());
+          if ( pOptTargets )
+            {
+              for ( ULONG lTarget = 0; lTarget < pOptTargets->GetSize(); lTarget++ )
+                { if ( (*pOptTargets)[ lTarget ] == pV1 ) { lMissing-- ; } }
+              if ( lMissing == 0 )
+                {
+                  *pbReachedAll = TRUE ;
+                  return SM_SUCCESS ;
+                }
+            }
 
           // place all unmarked vertex->vertexuses attached to target shell on the recursion stack
           pV1->GetVertexuses(sVertexuses);
@@ -1208,6 +1229,43 @@ SmBrep* pBrep = pStartVertex->GetBrep();
   return SM_SUCCESS;
 
 } // end SmTopologyTraverser::ShellTraversal
+
+/*******************************************************************//**
+PURPOSE: ShellTraversal(), breadth first, until every target vertex is marked.
+
+NOTES: Added in smlib-rs. Where every target is reached, they are marked as
+    ShellTraversal() marks them, after visiting only what lies between them
+    and the start vertex rather than the whole shell; otherwise the marks
+    are partial and ShellTraversal() is to be run.
+
+    side-effect: increment rMark mark value
+***********************************************************************/
+SmStatus SmTopologyTraverser::ShellTraversalReaching
+  (SmVertex                  * pStartVertex,     // in : target vertex
+   SmShell                   * pShellToTraverse, // in : target shell
+   const SmTArray<SmVertex*> & crTargets,        // in : vertices to reach
+   SmBoolean                 & rbReachedAll,     // out: TRUE = every target vertex is marked
+   SmNewMarkAndLock          & rMark)            // in : specify mark for target objects (incremented)
+{
+  rbReachedAll = FALSE ;
+  rMark.NewMark();
+
+  SmVertexuse * sVUData[32];
+  SmTArray<SmVertexuse*> sVertexuses(32,sVUData);
+  pStartVertex->GetVertexuses(sVertexuses);
+  for (ULONG i=0; i<sVertexuses.GetSize(); i++)
+    {
+      SmVertexuse *pVU = sVertexuses[i];
+      if (pVU->GetShell() == pShellToTraverse)
+        {
+          SER(sm_ShellConnectivity(pVU, pShellToTraverse, NULL, NULL, rMark, &crTargets, &rbReachedAll));
+          break;
+        }
+    }
+
+  return SM_SUCCESS;
+
+} // end SmTopologyTraverser::ShellTraversalReaching
 
 static SmBoolean IsOdd( ULONG lNum ) { return ( lNum  / 2 ) * 2  != lNum; }
 /*******************************************************************//**

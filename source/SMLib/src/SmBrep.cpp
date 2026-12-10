@@ -34,6 +34,7 @@
 #include <SmPoly.h>
 #include <SmPrimitiveCreation.h>
 #include <SmPlane.h>
+#include <SmCone.h>
 #include <SmTopologyTraverser.h>
 #include <SmTrimmingTools.h>
 #include <SmBrepData.h>
@@ -7401,6 +7402,13 @@ SmStatus SmBrep::DeleteFace
           //       Leaving the number of vertices that will need to be put in one or more new shells.
           //     If that number is greater than 0 then one or more new shells are needed.
           SmBoolean bNeedTraversal = TRUE ;
+          // smlib-rs: the face's vertices still in the shell are most often reached within a few
+          // faces of each other; the traversal of the whole shell (per face deleted, the square of
+          // the faces where a boolean deletes many) runs only where they are not.
+          SmVertex * sReachData[64];
+          SmTArray<SmVertex*> sToReach(64,sReachData);
+          for( ii = 0; ii < sVertices.GetSize(); ii++)
+            { if(!sVertices[ii]->IsShellVertex()) { sToReach.Add(sVertices[ii]); } }
           for( ii = 0; ii < sVertices.GetSize(); ii++)
             {
               SmVertex *pV = sVertices[ii];
@@ -7415,11 +7423,16 @@ SmStatus SmBrep::DeleteFace
               if(bNeedTraversal)
                 {
                   // mark the vertex and all other vertices to which it is connected through edges and faces
-                  SER(sTopoTraverser.ShellTraversal(pV,          // in : target vertex
-                                                    pShell,      // in : target shell
-                                                    NULL,        // out: optional list of edges in shell (not marked)
-                                                    NULL,        // out: optional list of faces in shell (get marked)
-                                                    sMarkLock)); // in : specify mark for target objects (incremented)
+                  SmBoolean bReachedAll = FALSE ;
+                  SER(sTopoTraverser.ShellTraversalReaching(pV, pShell, sToReach, bReachedAll, sMarkLock));
+                  if(!bReachedAll)
+                    {
+                      SER(sTopoTraverser.ShellTraversal(pV,          // in : target vertex
+                                                        pShell,      // in : target shell
+                                                        NULL,        // out: optional list of edges in shell (not marked)
+                                                        NULL,        // out: optional list of faces in shell (get marked)
+                                                        sMarkLock)); // in : specify mark for target objects (incremented)
+                    }
                   bNeedTraversal = FALSE ;
                 }
 
@@ -13267,10 +13280,13 @@ SmBoolean bDebugMe=FALSE;
           // of that lies within the box round the loop's edges (on a curved surface it can bulge out:
           // a cap above its circle), so a test point outside the box keeps the loop where it is
           // without the classifications below, which on a face with many holes cost the square of
-          // the holes (600 holes: 2.6 s of 3.2 s).
+          // the holes (600 holes: 2.6 s of 3.2 s). On a cylinder too: a point inside the loop lies
+          // on the straight line along the cylinder between two points of the loop.
           SmExtent3d sNewFOuterBox ;
+          SmSurface * pSplitSurface = pFace->GetSurface() ;
+          SmCone    * pSplitCone    = SM_CAST_NONNULL_PTR(SmCone, pSplitSurface) ;
           const SmBoolean bNewFOuterBox = bClassifyToFace && !bNewFMissingSeam
-                                          && pFace->GetSurface()->IsPlanar()
+                                          && (pSplitSurface->IsPlanar() || (pSplitCone && pSplitCone->IsCylinder()))
                                           && pNewFOuterLoopuse->CalculateBoundingBox(sNewFOuterBox) == SM_SUCCESS ;
 
           // for every pFace->InnerLoop - move nested inner loops from pFace to pNewF as needed

@@ -53,6 +53,15 @@ NVIDIA's its SMLib is based on.
 - Rounds take less time where faces have many trim curves, with the same results: whether a curve
   is straight is worked out once per curve and kept until the curve changes. Measured in cadler
   (median of 3 cold runs): a knob's 48 rounds 5576 → 4953 ms.
+- Rounds, chamfers and booleans take less time, with the same results. Whether a side of a
+  surface shrinks to a point is settled from its samples alone where they already show it does
+  not. A face deleted by a boolean looks for its vertices among the nearby faces first, not
+  across the whole body each time. A loop split on a cylinder, as on a plane, sorts the other
+  loops of the face by its box first. Measured on one machine with `examples/rounds_bench.rs`
+  (median of 5 alternating runs, before → after): a knob with 48 rounded grooves 3397 → 2532 ms
+  (its rounds 2976 → 2203 ms, its grooves cut 183 → 113 ms), a plate with 600 holes 3047 →
+  2115 ms (the cut 2492 → 1658 ms), a heatsink 1269 → 1174 ms, a tray with 15 pockets 619 →
+  581 ms.
 - `Brep::shell` takes less time where planar faces meet, with the same results: a plane extended to
   find where it meets its neighbours stays a plane, so two of them meet in a line worked out at
   once instead of a curve traced step by step. Measured on one machine (median of 21 runs, before →
