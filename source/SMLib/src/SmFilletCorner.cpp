@@ -3371,6 +3371,77 @@ SmStatus SmFilletCorner::MakeConstantRadiusFillet
 } // end SmFilletCorner::MakeConstantRadiusFillet
 
 /*******************************************************************//**
+PURPOSE: TRUE when crCorner meets the surface beside every corner edge
+    tangentially: at samples along each edge's UVTrimCurve on that neighbor
+    surface, the two surface normals differ by at most dMaxRadians.
+
+NOTES: An analytic corner fitted to the corner's curves by position only can
+    miss a neighbor's tangent at an oblique corner. Edges without a neighbor
+    surface and UVTrimCurve are not checked.
+***********************************************************************/
+static SmBoolean sm_CornerSurfaceIsTangent
+  (const SmTArray<SmFilletEdge*> & crEdges,      // in : the corner's edges
+   const SmSurface               & crCorner,     // in : candidate corner surface
+   double                          dMaxRadians)  // in : max allowed normal angle
+{
+  static constexpr ULONG lSamples = 7;
+  double dMinCos = cos(dMaxRadians);
+
+  for (ULONG ii=0; ii<crEdges.GetSize(); ii++)
+    {
+      // the neighbor surface and the edge's UVTrimCurve on it, as SmFilletCorner::CreateCornerPatch takes them
+      SmFilletEdge    * pFE          = crEdges[ii];
+      SmFilletEdgeuse * pPrimEU      = (SmFilletEdgeuse*)pFE->GetPrimaryEdgeuse();
+      SmBSplineCurve  * pUVCurve     = NULL;
+      SmSurface       * pNeighbor    = NULL;
+      if (pFE->GetOriginalFace())
+        {
+          pUVCurve  = ((SmFilletEdgeuse*)pPrimEU->GetMate())->GetUVTrimCurvePointer();
+          pNeighbor = pFE->GetOriginalFace()->GetSurface();
+        }
+      else if (pPrimEU->GetFilletGeom())
+        {
+          pUVCurve  = pPrimEU->GetUVTrimCurvePointer();
+          pNeighbor = (SmSurface*)pPrimEU->GetFilletGeom()->GetFilletSurface();
+        }
+      if (pUVCurve == NULL || pNeighbor == NULL)
+        { continue; }
+
+      SmExtent1d sIvl         = pUVCurve->GetNaturalInterval();
+      SmExtent2d sCornerUVs   = crCorner.GetNaturalUVDomain();
+      SmPoint2d  sCornerUV;
+      SmBoolean  bHaveGuess   = FALSE;
+      for (ULONG jj=1; jj<=lSamples; jj++)
+        {
+          SmPoint3d sUV3d, sPoint;
+          if (pUVCurve->EvaluatePoint(sIvl.Evaluate((double)jj/(double)(lSamples+1)), sUV3d) != SM_SUCCESS)
+            { continue; }
+          SmPoint2d  sUV(sUV3d.x, sUV3d.y);
+          SmVector3d sNeighborNormal, sCornerNormal;
+          if (   pNeighbor->EvaluatePoint(sUV, sPoint) != SM_SUCCESS
+              || pNeighbor->EvaluateNormal(sUV, TRUE, TRUE, sNeighborNormal) != SM_SUCCESS)
+            { continue; }
+
+          SmBoolean bDropped = FALSE, bMultivalued = FALSE;
+          SmPoint2d sDroppedUV;
+          double    dGap = 0.0;
+          if (   crCorner.DropPoint(sPoint, sCornerUVs, bHaveGuess ? &sCornerUV : NULL,
+                                    bDropped, sDroppedUV, dGap, bMultivalued) != SM_SUCCESS
+              || !bDropped)
+            { continue; }
+          sCornerUV  = sDroppedUV;
+          bHaveGuess = TRUE;
+          if (crCorner.EvaluateNormal(sCornerUV, TRUE, TRUE, sCornerNormal) != SM_SUCCESS)
+            { continue; }
+
+          if (smos_Fabs(sNeighborNormal.Dot(sCornerNormal)) < dMinCos)
+            { return FALSE; }
+        }
+    }
+  return TRUE;
+} // end sm_CornerSurfaceIsTangent
+
+/*******************************************************************//**
 PURPOSE: if an AnalyticSurface can approx FilletCorner->Curves to tol, 
            Make and store that AnalyticSurface in m_vSurfaces, and return TRUE
          else return FALSE. 
@@ -3629,6 +3700,12 @@ SmBoolean SmFilletCorner::MakeAnalyticCornerSurface()
               return FALSE;
             }
         }
+      else if (!sm_CornerSurfaceIsTangent(m_vEdges, *pSurface, smos_Min(m_dTangencyTolRadians, SM_DEG2RAD(0.25))))
+        {
+          // fitted to the corner's curves but not tangent to its neighbors: leave the corner to the patch
+          delete pSurface; pSurface = NULL;
+          return FALSE;
+        }
     } // end Try SurfOFRevolution branch
   else 
     {
@@ -3642,7 +3719,15 @@ SmBoolean SmFilletCorner::MakeAnalyticCornerSurface()
                                                               sCCWArcs,
                                                               sOrients,
                                                               pBSPSphere)) 
-        { pSurface = pBSPSphere ; }
+        {
+          if (!sm_CornerSurfaceIsTangent(m_vEdges, *pBSPSphere, smos_Min(m_dTangencyTolRadians, SM_DEG2RAD(0.25))))
+            {
+              // fitted to the corner's curves but not tangent to its neighbors: leave the corner to the patch
+              delete pBSPSphere; pBSPSphere = NULL;
+              return FALSE;
+            }
+          pSurface = pBSPSphere ;
+        }
       else // SmBSplineSurface::CreateSphereFromArcs failed
         {
           // When a Sphere could not be found to fill Boundary Curves 
