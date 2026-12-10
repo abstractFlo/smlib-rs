@@ -308,6 +308,16 @@ extern "C" {
         first: *const f64,
         second: *const f64,
     ) -> c_int;
+    pub fn cs_fillet_two_distances(
+        brep: *mut CsBrep,
+        edges: *const *mut CsEdge,
+        reference_faces: *const *mut CsFace,
+        count: usize,
+        first: *const f64,
+        second: *const f64,
+        continuity: u32,
+        thumbweight: f64,
+    ) -> c_int;
     pub fn cs_shell(
         brep: *const CsBrep,
         distance: f64,

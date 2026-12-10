@@ -4922,3 +4922,367 @@ PURPOSE: Dump a SmSurfaceSurfaceFS.
 NOTES: Unimplemented.
 ***********************************************************************/
 void SmSurfaceSurfaceFS::Dump() const {}
+
+
+/*******************************************************************//**
+PURPOSE: Constructor for the two-setback fillet solver (smlib-rs).
+NOTES: rFilletLaw gives the first surface's setback, its second law the
+    second surface's.
+***********************************************************************/
+SmTwoSetbackFS::SmTwoSetbackFS
+  (const SmContext & crContext,
+   double            dThisApproxTol3d,
+   double            dAngleTolerance,
+   double            dTangencyTolerance,
+   SmEdgeuse       * pEdgeuse,
+   SmFilletLaw     & rFilletLaw)
+ : SmVariableRadiusFS(crContext, dThisApproxTol3d, dAngleTolerance, dTangencyTolerance,
+                      0.0, pEdgeuse, rFilletLaw, FALSE)
+{
+  if (rFilletLaw.GetSecondLaw() != NULL)
+    { rFilletLaw.GetSecondLaw()->SetEdgeArcLength(rFilletLaw.m_dEdgeArcLength); }
+} // end SmTwoSetbackFS::SmTwoSetbackFS
+
+SmTwoSetbackFS::~SmTwoSetbackFS
+  ()
+{
+} // end SmTwoSetbackFS::~SmTwoSetbackFS
+
+ULONG SmTwoSetbackFS::GetJacobianSize
+  ()
+ const
+{
+    return 8;
+} // end SmTwoSetbackFS::GetJacobianSize
+
+/*******************************************************************//**
+PURPOSE: Offset the surfaces by the point's radii, so that both run
+    through its centre.
+NOTES: A point not solved yet (radii 0) takes the setbacks instead.
+***********************************************************************/
+SmStatus SmTwoSetbackFS::SetupOffsetValues
+  (const SmTsectPnt & rTsectPnt,
+   double           * pdOffsetDist)
+{
+  double dRadius1 = rTsectPnt.m_adUserDoubles[2];
+  double dRadius2 = rTsectPnt.m_adUserDoubles[3];
+  if ( dRadius1 <= 0.0 || dRadius2 <= 0.0 )
+    {
+      double dValues[3];
+      SER(m_rLaw->Evaluate(rTsectPnt.m_adUserDoubles[0],m_vLawInterval,m_bLawOrientation,dValues));
+      dRadius1 = dValues[0];
+      SER(m_rLaw->EvaluateSecond(rTsectPnt.m_adUserDoubles[0],m_vLawInterval,m_bLawOrientation,dValues));
+      dRadius2 = dValues[0];
+    }
+  if (pdOffsetDist) *pdOffsetDist = smos_Max(dRadius1,dRadius2);
+  GetSurface(0)->SetOffsetDistance(dRadius1*m_dOrientations[0]);
+  GetSurface(1)->SetOffsetDistance(dRadius2*m_dOrientations[1]);
+  return SM_SUCCESS;
+} // end SmTwoSetbackFS::SetupOffsetValues
+
+/*******************************************************************//**
+PURPOSE: The point of surface lSurface's base at crUV and its normal,
+    turned to the side of the round.
+***********************************************************************/
+SmStatus SmTwoSetbackFS::EvaluateRail
+  (ULONG             lSurface,
+   const SmPoint2d & crUV,
+   SmPoint3d       & rRail,
+   SmVector3d      & rNormal)
+{
+  double dOffset = GetSurface(lSurface)->GetOffsetDistance();
+  GetSurface(lSurface)->SetOffsetDistance(0.0);
+  SmStatus eStat = GetSurface(lSurface)->EvaluatePoint(crUV,rRail);
+  if (eStat == SM_SUCCESS)
+    { eStat = GetSurface(lSurface)->EvaluateNormal(crUV,TRUE,TRUE,rNormal); }
+  GetSurface(lSurface)->SetOffsetDistance(dOffset);
+  SER(eStat);
+  rNormal = rNormal * m_dOrientations[lSurface];
+  return SM_SUCCESS;
+} // end SmTwoSetbackFS::EvaluateRail
+
+/*******************************************************************//**
+PURPOSE: The parameter of the point on the (extended) edge closest to
+    crPoint.
+***********************************************************************/
+SmStatus SmTwoSetbackFS::FootOnEdge
+  (const SmPoint3d & crPoint,
+   double            dGuess,
+   double          & rdParameter)
+{
+  const SmCurve *pCurve = ( m_pExtended ) ? m_pExtended : m_pOriginal;
+  SmExtent1d sIvl = pCurve->GetNaturalInterval();
+  SmBoolean bFound = FALSE;
+  double dDistance;
+  rdParameter = dGuess;
+  SER(pCurve->DropPoint(sIvl, crPoint, NULL, m_dThisApproxTol3d, NULL,
+                        bFound, rdParameter, dDistance));
+  if (!bFound) { rdParameter = dGuess; }
+  return SM_SUCCESS;
+} // end SmTwoSetbackFS::FootOnEdge
+
+/*******************************************************************//**
+PURPOSE: Load the initial values [.. t s rA rB] after the rails' uvs.
+NOTES: The feet are those of the rails, not of the centre: a centre
+    farther from a closed edge than its curvature radius has its closest
+    point on the wrong side. The radii are where the rails' normals pass
+    closest to each other.
+***********************************************************************/
+SmStatus SmTwoSetbackFS::LoadInitialValues
+  (ULONG               & rbDoSurf2Calcs,
+   ULONG                 lRailIndex,
+   const SmSurface     & crSurface1,
+   ULONG                 lSurface1Index,
+   SmSurface         *&  pSurface2,
+   ULONG               & rlSurface2Index,
+   SmExtentNd          & rIntervals,
+   SmTArray<SmBoolean> & rPeriodicities,
+   SmTArray<double>    & rGuessT)
+{
+  SER(SmVariableRadiusFS::LoadInitialValues(rbDoSurf2Calcs, lRailIndex, crSurface1, lSurface1Index,
+                                            pSurface2, rlSurface2Index, rIntervals,
+                                            rPeriodicities, rGuessT));
+  ULONG lT = rGuessT.GetSize() - 1;
+
+  SmPoint2d sUVs[2];
+  sUVs[lRailIndex]   = SmPoint2d(rGuessT[lSurface1Index],  rGuessT[lSurface1Index+1]);
+  sUVs[1-lRailIndex] = SmPoint2d(rGuessT[rlSurface2Index], rGuessT[rlSurface2Index+1]);
+  SmPoint3d  sRails[2];
+  SmVector3d sNormals[2];
+  for (ULONG i=0; i<2; i++)
+    { SER(EvaluateRail(i, sUVs[i], sRails[i], sNormals[i])); }
+
+  double dT, dS;
+  SER(FootOnEdge(sRails[0], rGuessT[lT], dT));
+  SER(FootOnEdge(sRails[1], dT, dS));
+  rGuessT[lT] = dT;
+
+  double dValues[3];
+  SER(m_rLaw->Evaluate(dT,m_vLawInterval,m_bLawOrientation,dValues));
+  double dSetback1 = dValues[0];
+  SER(m_rLaw->EvaluateSecond(dS,m_vLawInterval,m_bLawOrientation,dValues));
+  double dSetback2 = dValues[0];
+
+  // a guess on the edge itself (a fillet vertex starts from the edge's end point): from its
+  // face's point at the setback instead
+  double     adParameters[2] = { dT, dS };
+  double     adSetbacks[2]   = { dSetback1, dSetback2 };
+  ULONG      alGuessIndex[2];
+  alGuessIndex[lRailIndex]   = lSurface1Index;
+  alGuessIndex[1-lRailIndex] = rlSurface2Index;
+  for (ULONG i=0; i<2; i++)
+    {
+      SmVector3d sFoot[1];
+      SER(EvaluateBaseCurve(adParameters[i],0,sFoot));
+      if (m_pEdgeuses[i] == NULL || sRails[i].DistanceBetween(sFoot[0]) >= 0.5*adSetbacks[i])
+        { continue; }
+      SmExtent1d sEdgeIvl = m_pEdgeuses[i]->GetEdge()->GetInterval();
+      double dParameter = smos_Min(smos_Max(adParameters[i],sEdgeIvl.GetMin()),sEdgeIvl.GetMax());
+      SmPoint3d  sStepOff;
+      SmVector3d sBinormal;
+      SmVector2d sStepOffUV;
+      if (m_pEdgeuses[i]->EvaluateBinormalStepOff(dParameter, adSetbacks[i], sStepOff, sBinormal,
+                                                  NULL, NULL, NULL, NULL, &sStepOffUV) != SM_SUCCESS)
+        { continue; }
+      SER(EvaluateRail(i, sStepOffUV, sRails[i], sNormals[i]));
+      rGuessT[alGuessIndex[i]]   = sStepOffUV.x;
+      rGuessT[alGuessIndex[i]+1] = sStepOffUV.y;
+    }
+
+  double dRadius1 = dSetback1;
+  double dRadius2 = dSetback2;
+  SmVector3d sBetween = sRails[1] - sRails[0];
+  double dCos = sNormals[0].Dot(sNormals[1]);
+  if (1.0 - dCos*dCos > SM_EFF_ZERO_SQRT)
+    {
+      double dFirst  = (sNormals[0].Dot(sBetween) - dCos*sNormals[1].Dot(sBetween)) / (1.0 - dCos*dCos);
+      double dSecond = dCos*dFirst - sNormals[1].Dot(sBetween);
+      if (dFirst > 0.0 && dSecond > 0.0)
+        {
+          dRadius1 = dFirst;
+          dRadius2 = dSecond;
+        }
+    }
+
+  double dMaxRadius = 1.0e3 * (1.0 + dSetback1 + dSetback2);
+  rIntervals[lT+1] = rIntervals[lT];
+  rIntervals[lT+2] = SmExtent1d(0.0, dMaxRadius);
+  rIntervals[lT+3] = SmExtent1d(0.0, dMaxRadius);
+  rPeriodicities.Add(FALSE);
+  rPeriodicities.Add(FALSE);
+  rPeriodicities.Add(FALSE);
+  rGuessT.Add(dS);
+  rGuessT.Add(dRadius1);
+  rGuessT.Add(dRadius2);
+  return SM_SUCCESS;
+} // end SmTwoSetbackFS::LoadInitialValues
+
+/*******************************************************************//**
+PURPOSE: Load the two-setback equations (see the class) into the
+    Jacobian from row rlNumEquations on.
+NOTES: crX = [.. u1 v1 u2 v2 t s rA rB], the uvs placed as in
+    SmVariableRadiusFS::LoadJacobian.
+***********************************************************************/
+SmStatus SmTwoSetbackFS::LoadJacobian
+  (ULONG                  & rlNumEquations,
+   ULONG                  & rlNumParameters,
+   ULONG                    lRailIndex,
+   SmSurface             *& rpSurface1,
+   ULONG                  & rlSurf1Offset,
+   SmSurface             *& rpSurface2,
+   ULONG                  & rlSurf2Offset,
+   const SmTArray<double> & crX,
+   SmTArray<double>       & rF,
+   SmMatrix               * pOptJacobian,
+   SmBoolean              & rbFoundAnswer)
+{
+  rbFoundAnswer = FALSE;
+
+  ULONG lSurf1Off = rlNumParameters;
+  rlNumParameters = rlNumParameters + 2;
+  if (lRailIndex == 0 && (rpSurface1 != NULL &&
+      ((SmOffsetSurface*)rpSurface1)->GetBaseSurface() == GetSurface(0)->GetBaseSurface())) {
+      lSurf1Off = rlSurf1Offset;
+      rlNumParameters = rlNumParameters - 2;
+  }
+  if (lRailIndex == 1 && (rpSurface2 != NULL &&
+      ((SmOffsetSurface*)rpSurface2)->GetBaseSurface() == GetSurface(0)->GetBaseSurface())) {
+      lSurf1Off = rlSurf2Offset;
+      rlNumParameters = rlNumParameters - 2;
+  }
+  ULONG lSurf2Off = rlNumParameters;
+  rlNumParameters = rlNumParameters + 2;
+  if (lRailIndex == 1 && (rpSurface1 != NULL &&
+      ((SmOffsetSurface*)rpSurface1)->GetBaseSurface() == GetSurface(1)->GetBaseSurface())) {
+      lSurf2Off = rlSurf1Offset;
+      rlNumParameters = rlNumParameters - 2;
+  }
+  if (lRailIndex == 0 && (rpSurface2 != NULL &&
+      ((SmOffsetSurface*)rpSurface2)->GetBaseSurface() == GetSurface(1)->GetBaseSurface())) {
+      lSurf2Off = rlSurf2Offset;
+      rlNumParameters = rlNumParameters - 2;
+  }
+  ULONG lColumnT  = rlNumParameters;
+  ULONG lColumnS  = rlNumParameters + 1;
+  ULONG lColumnR1 = rlNumParameters + 2;
+  ULONG lColumnR2 = rlNumParameters + 3;
+  rlNumParameters = rlNumParameters + 4;
+  double dT       = crX[lColumnT];
+  double dS       = crX[lColumnS];
+  double dRadius1 = crX[lColumnR1];
+  double dRadius2 = crX[lColumnR2];
+
+  // the rails, their oriented unit normals and the normals' derivatives
+  SmPoint2d  sUVs[2] = { SmPoint2d(crX[lSurf1Off],crX[lSurf1Off+1]),
+                         SmPoint2d(crX[lSurf2Off],crX[lSurf2Off+1]) };
+  SmPoint3d  sRails[2];
+  SmVector3d sDU[2], sDV[2], sNormals[2], sNormalsDU[2], sNormalsDV[2];
+  for (ULONG i=0; i<2; i++)
+    {
+      SmVector3d sDUV, sDUU, sDVV;
+      GetSurface(i)->SetOffsetDistance(0.0);
+      SER(GetSurface(i)->Evaluate2ndDerivatives(sUVs[i],TRUE,TRUE,sRails[i],
+                                                sDU[i],sDV[i],sDUV,sDUU,sDVV));
+      if (   sDU[i].LengthSquared() < SM_EFF_ZERO_SQ
+          || sDV[i].LengthSquared() < SM_EFF_ZERO_SQ)
+        { return SM_ERR; }
+      SmVector3d sNormal = sDU[i] * sDV[i];
+      if (sNormal.LengthSquared() < SM_EFF_ZERO_SQ)
+        { return SM_ERR; }
+      sNormalsDU[i] = m_dOrientations[i] * sNormal.UnitizedDerivative(sDU[i].DerivativeOfCrossProduct(sDV[i],sDUU,sDUV));
+      sNormalsDV[i] = m_dOrientations[i] * sNormal.UnitizedDerivative(sDU[i].DerivativeOfCrossProduct(sDV[i],sDUV,sDVV));
+      sNormals[i]   = sNormal * m_dOrientations[i];
+      SER(sNormals[i].Unitize());
+    }
+
+  // the feet on the edge and the setbacks there
+  SmVector3d sFootT[3], sFootS[3];
+  SER(EvaluateBaseCurve(dT,2,sFootT));
+  SER(EvaluateBaseCurve(dS,2,sFootS));
+  double dValues[3];
+  SER(m_rLaw->Evaluate(dT,m_vLawInterval,m_bLawOrientation,dValues));
+  double dSetback1 = dValues[0], dSetback1Prime = dValues[1];
+  SER(m_rLaw->EvaluateSecond(dS,m_vLawInterval,m_bLawOrientation,dValues));
+  double dSetback2 = dValues[0], dSetback2Prime = dValues[1];
+
+  SmVector3d sCentreGap = sRails[0] + dRadius1*sNormals[0] - sRails[1] - dRadius2*sNormals[1];
+  SmVector3d sFromFoot1 = sRails[0] - sFootT[0];
+  SmVector3d sFromFoot2 = sRails[1] - sFootS[0];
+  double dDistance1 = sFromFoot1.Length();
+  double dDistance2 = sFromFoot2.Length();
+  if (dDistance1 < SM_EFF_ZERO || dDistance2 < SM_EFF_ZERO)
+    { return SM_ERR; }
+
+  if (pOptJacobian)
+    {
+      ULONG i = rlNumEquations;
+      for (ULONG k=0; k<3; k++, i++)
+        {
+          (*pOptJacobian)[i][lSurf1Off]   =   sDU[0][k] + dRadius1*sNormalsDU[0][k];
+          (*pOptJacobian)[i][lSurf1Off+1] =   sDV[0][k] + dRadius1*sNormalsDV[0][k];
+          (*pOptJacobian)[i][lSurf2Off]   = - sDU[1][k] - dRadius2*sNormalsDU[1][k];
+          (*pOptJacobian)[i][lSurf2Off+1] = - sDV[1][k] - dRadius2*sNormalsDV[1][k];
+          (*pOptJacobian)[i][lColumnR1]   =   sNormals[0][k];
+          (*pOptJacobian)[i][lColumnR2]   = - sNormals[1][k];
+        }
+      (*pOptJacobian)[i][lSurf1Off]   = sFootT[1].Dot(sDU[0]);
+      (*pOptJacobian)[i][lSurf1Off+1] = sFootT[1].Dot(sDV[0]);
+      (*pOptJacobian)[i][lColumnT]    = sFootT[2].Dot(sFromFoot1) - sFootT[1].Dot(sFootT[1]);
+      i++;
+      (*pOptJacobian)[i][lSurf1Off]   = sFromFoot1.Dot(sDU[0]) / dDistance1;
+      (*pOptJacobian)[i][lSurf1Off+1] = sFromFoot1.Dot(sDV[0]) / dDistance1;
+      (*pOptJacobian)[i][lColumnT]    = - sFromFoot1.Dot(sFootT[1]) / dDistance1 - dSetback1Prime;
+      i++;
+      (*pOptJacobian)[i][lSurf2Off]   = sFootS[1].Dot(sDU[1]);
+      (*pOptJacobian)[i][lSurf2Off+1] = sFootS[1].Dot(sDV[1]);
+      (*pOptJacobian)[i][lColumnS]    = sFootS[2].Dot(sFromFoot2) - sFootS[1].Dot(sFootS[1]);
+      i++;
+      (*pOptJacobian)[i][lSurf2Off]   = sFromFoot2.Dot(sDU[1]) / dDistance2;
+      (*pOptJacobian)[i][lSurf2Off+1] = sFromFoot2.Dot(sDV[1]) / dDistance2;
+      (*pOptJacobian)[i][lColumnS]    = - sFromFoot2.Dot(sFootS[1]) / dDistance2 - dSetback2Prime;
+    }
+
+  ULONG lFirstRow = rlNumEquations;
+  rF[rlNumEquations++] = sCentreGap.x;
+  rF[rlNumEquations++] = sCentreGap.y;
+  rF[rlNumEquations++] = sCentreGap.z;
+  rF[rlNumEquations++] = sFootT[1].Dot(sFromFoot1);
+  rF[rlNumEquations++] = dDistance1 - dSetback1;
+  rF[rlNumEquations++] = sFootS[1].Dot(sFromFoot2);
+  rF[rlNumEquations++] = dDistance2 - dSetback2;
+
+  GetSurface(0)->SetOffsetDistance(dRadius1*m_dOrientations[0]);
+  GetSurface(1)->SetOffsetDistance(dRadius2*m_dOrientations[1]);
+  m_sFirstNormal = sNormals[0];
+
+  double dScaledTol = GetConversionTol() * (1.0 + sRails[0].GetMaxDimension());
+  rbFoundAnswer = TRUE;
+  for (ULONG i=lFirstRow; i<rlNumEquations; i++)
+    {
+      if (smos_Fabs(rF[i]) >= dScaledTol) { rbFoundAnswer = FALSE; }
+    }
+  return SM_SUCCESS;
+} // end SmTwoSetbackFS::LoadJacobian
+
+/*******************************************************************//**
+PURPOSE: The tracing plane's row in rA: the centre moves along surface 0's
+    normal as rA grows. Where the radii change fast along the edge, the
+    centre moves mostly by rA.
+NOTES: The tracer's solves place rA at column 6 ([u1 v1 u2 v2 t s rA rB]).
+***********************************************************************/
+SmStatus SmTwoSetbackFS::LoadPlaneRowExtras
+  (const SmTArray<double> & crX,
+   const SmVector3d       & crPlane,
+   SmMatrix               & rJacobian)
+{
+  if (crX.GetSize() == GetJacobianSize() && rJacobian.GetNumColumns() > 6)
+    { rJacobian[0][6] = crPlane.Dot(m_sFirstNormal); }
+  return SM_SUCCESS;
+} // end SmTwoSetbackFS::LoadPlaneRowExtras
+
+SmBoolean SmTwoSetbackFS::IsKindOf( SM_TYPE t ) const
+{
+  return ((SmTwoSetbackFS_TYPE == t) ? TRUE : SmVariableRadiusFS::IsKindOf( (t) ));
+}
+
+void SmTwoSetbackFS::Dump() const {}

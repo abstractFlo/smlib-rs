@@ -484,6 +484,21 @@ SMAPI_EXPORT SmApiStatus SmApiChamferEdgesTwoDistances(
     SmTArray<double>& rDistances2                           ///< [in ]: Per edge, the setback on its other face            <br>
 );
 
+/// smlib-rs: round edges, setting the face `rRefFaces[i]` (one of edge i's two faces) back by
+/// `rDistances1[i]` and the other face by `rDistances2[i]` all along the edge, also where the angle
+/// between the faces changes along it: a blend curve tangent to both faces (lContinuity 1, 2 or 3
+/// for G1, G2 or G3). SM_ERR_INVALID_INPUT for a face not on its edge or a distance below the
+/// brep's tolerance.
+SMAPI_EXPORT SmApiStatus SmApiFilletEdgesTwoDistances(
+    SmBrep* pBrep,                                          ///< [in/out]: Brep to round                                   <br>
+    SmTArray<SmEdge*>& rEdges,                              ///< [in ]: Edges to round                                     <br>
+    SmTArray<SmFace*>& rRefFaces,                           ///< [in ]: Per edge, the face set back by rDistances1         <br>
+    SmTArray<double>& rDistances1,                          ///< [in ]: Per edge, the setback on its reference face        <br>
+    SmTArray<double>& rDistances2,                          ///< [in ]: Per edge, the setback on its other face            <br>
+    ULONG lContinuity,                                      ///< [in ]: 1=G1, 2=G2, 3=G3                                   <br>
+    double dThumbweight                                     ///< [in ]: Thumbweight for the blend (default 1.0)            <br>
+);
+
 SMAPI_EXPORT SmApiStatus SmApiVariableRadiusFillet(
     SmBrep* pBrep,                        ///< [in/out]: Brep to fillet                                      <br>
     SmTArray<SmEdge*>& rEdges,            ///< [in ]: Edges to fillet                                        <br>

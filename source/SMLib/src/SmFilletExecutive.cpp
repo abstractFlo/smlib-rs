@@ -1063,6 +1063,14 @@ SmStatus SmFilletExecutive::SetFilletParameters
                   GetFilletErrorInfo()->NoteError( pEdge, SM_FIL_FAILURE, SM_FILERR_INVALID_INPUT, sBuff );
                   return SM_ERR_INVALID_INPUT;
                 }
+              // smlib-rs: a law with a second law gives the setbacks on the two faces
+              if ( (*pOptVarRadLaws)[ii]->GetSecondLaw() != NULL )
+                {
+                  pFS = new(*pContext) SmTwoSetbackFS( *pContext,
+                      dApproxTol, dAngTolRad, dTanTolRad,
+                      pEU, *((*pOptVarRadLaws)[ii]) );
+                  break;
+                }
               pFS = new(*pContext) SmVariableRadiusFS( *pContext,
                   dApproxTol, dAngTolRad, dTanTolRad,
                   dRadius, pEU, *((*pOptVarRadLaws)[ii]), FALSE );
@@ -5390,7 +5398,8 @@ SmFilletLaw::SmFilletLaw
 ()
     : m_vEdgeMap(0.0, 1.0),
     m_dEdgeArcLength(0.0),
-    m_pExtended(NULL)
+    m_pExtended(NULL),
+    m_pSecondLaw(NULL)
 {
 
 } // end SmFilletLaw::SmFilletLaw constructor
@@ -5401,6 +5410,7 @@ PURPOSE: Copy Constructor
 NOTES:
 ***********************************************************************/
 SmFilletLaw::SmFilletLaw(const SmFilletLaw & crOther)
+    : m_pSecondLaw(NULL)
 {
   *this = crOther;
 
@@ -5414,6 +5424,7 @@ NOTES:
 SmFilletLaw::~SmFilletLaw()
 {
     if (m_pExtended) { delete m_pExtended; m_pExtended = NULL; }
+    if (m_pSecondLaw) { delete m_pSecondLaw; m_pSecondLaw = NULL; }
 
 } // end SmFilletLaw::~SmFilletLaw destructor
 
@@ -5424,13 +5435,32 @@ NOTES:
 ***********************************************************************/
 SmFilletLaw & SmFilletLaw::operator=(const SmFilletLaw & crOther)
 {
+  if (&crOther == this) { return *this; }
   m_vEdgeMap = crOther.m_vEdgeMap;
   m_dEdgeArcLength = crOther.m_dEdgeArcLength;
   m_pExtended = NULL;  // This gets created as needed.
 
+  // smlib-rs: the second law is copied with its own edge map
+  SmFilletLaw *pSecondLaw = NULL;
+  if (crOther.m_pSecondLaw != NULL)
+    { SE(crOther.m_pSecondLaw->Copy(*(this->GetContext()), pSecondLaw)); }
+  SetSecondLaw(pSecondLaw);
+
   return *this;
 
 } // end SmFilletLaw::operator=
+
+/*******************************************************************//**
+PURPOSE: smlib-rs: a law for the second surface's setback.
+
+NOTES: Takes ownership; a law set before is deleted.
+***********************************************************************/
+void SmFilletLaw::SetSecondLaw(SmFilletLaw * pSecondLaw)
+{
+  if (m_pSecondLaw != NULL && m_pSecondLaw != pSecondLaw) { delete m_pSecondLaw; }
+  m_pSecondLaw = pSecondLaw;
+
+} // end SmFilletLaw::SetSecondLaw
 
 /*******************************************************************//**
 PURPOSE: Copy method.
@@ -5522,6 +5552,11 @@ SmStatus SmFilletLaw::CreateLawSequence(
       SmExtent1d sIvl( dStartParam, dEndParam );
       pNewLaw->SetEdgeMap( sIvl );
       pNewLaw->SetEdgeArcLength( sLengths[ii] );
+      if ( pNewLaw->GetSecondLaw() != NULL )
+        {
+          pNewLaw->GetSecondLaw()->SetEdgeMap( sIvl );
+          pNewLaw->GetSecondLaw()->SetEdgeArcLength( sLengths[ii] );
+        }
       rLaws.Add( pNewLaw );
 
       dStartParam = dEndParam;

@@ -712,6 +712,8 @@ public:
                                        // See notes above.
   double           m_dEdgeArcLength;   //
   SmBSplineCurve * m_pExtended;        // Extended Edge Curve
+  SmFilletLaw    * m_pSecondLaw;       // smlib-rs: the second surface's (the radial edgeuse's) setback,
+                                       // owned; set, this law gives the first's (SmTwoSetbackFS)
 
                                        // constructor, destructor
   SmFilletLaw();
@@ -750,6 +752,26 @@ public:
   void SetExtendedEdgeCurve(SmBSplineCurve * pExtended) { m_pExtended = pExtended; }
 
   virtual SmBoolean IsLinearLaw() const                 { return FALSE; }
+
+  // smlib-rs: a law for the second surface's (the radial edgeuse's) setback, the distance from the
+  // edge at which the round meets it; this law then gives the first's (SmTwoSetbackFS). Takes
+  // ownership.
+  void SetSecondLaw(SmFilletLaw * pSecondLaw);
+  SmFilletLaw * GetSecondLaw() const                   { return m_pSecondLaw; }
+
+  // smlib-rs: as Evaluate, for the second surface: the second law's, or this one's.
+  SmStatus EvaluateSecond
+  (
+    double dParameter,
+    const SmExtent1d & crCurveInterval,
+    SmBoolean bReverseOrientation,
+    double dValues[3]
+  ) const
+  {
+      return m_pSecondLaw != NULL
+           ? m_pSecondLaw->Evaluate(dParameter, crCurveInterval, bReverseOrientation, dValues)
+           : Evaluate(dParameter, crCurveInterval, bReverseOrientation, dValues);
+  }
 
   // Use the following method to apply a single radius function along a sequence of
   // smoothly-meeting edges.  See Notes in the method's header file.
