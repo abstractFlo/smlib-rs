@@ -22351,3 +22351,126 @@ SmBoolean bDebugMe=FALSE;
 #endif // SM_DEBUG_CODE
 
 } // end SmFace::DumpTopology
+
+/*******************************************************************//**
+PURPOSE: Static helper: whether a UV curve, with its parameters mapped
+   linearly onto the edge's, runs along an edge on a surface.
+
+NOTES: Checked at nine points spread over the edge.
+***********************************************************************/
+static SmBoolean sm_UVCurveRunsAlongEdge
+  (const SmSurface      * pSurface,  // in : surface of the UV curve
+   const SmEdge         * pEdge,     // in : edge to follow
+   const SmBSplineCurve * pUVCurve)  // in : UV curve
+{
+  SmExtent1d sIvl   = pEdge->GetInterval();
+  SmExtent1d sUVIvl = pUVCurve->GetNaturalInterval();
+  static const double sadAt[9] = { 0.0, 1.0, 0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875 };
+  for (ULONG ii=0; ii<9; ii++)
+    {
+      SmPoint3d sOnEdge, sUV, sOnSurface;
+      if (   pEdge->GetCurve()->EvaluatePoint(sIvl.Evaluate(sadAt[ii]), sOnEdge) != SM_SUCCESS
+          || pUVCurve->EvaluatePoint(sUVIvl.Evaluate(sadAt[ii]), sUV) != SM_SUCCESS
+          || pSurface->EvaluatePoint(SmPoint2d(sUV.x, sUV.y), sOnSurface) != SM_SUCCESS
+          || sOnSurface.DistanceBetween(sOnEdge) > pEdge->GetTolerance())
+        { return FALSE; }
+    }
+  return TRUE;
+} // end sm_UVCurveRunsAlongEdge
+
+/*******************************************************************//**
+PURPOSE: Static helper: the UV point where a UV curve starts or ends along
+   an edgeuse running in the given orientation over its edge.
+***********************************************************************/
+static SmBoolean sm_UVCurveEnd
+  (const SmBSplineCurve * pUVCurve,      // in : UV curve with the edge's parameters
+   SmOrientType           eOrientation,  // in : orientation of the edgeuse to its edge
+   SmBoolean              bStart,        // in : TRUE = where the edgeuse starts, FALSE = where it ends
+   SmPoint2d            & rUV)           // out: the point
+{
+  SmExtent1d sIvl = pUVCurve->GetNaturalInterval();
+  SmPoint3d  sUV;
+  if (pUVCurve->EvaluatePoint(((eOrientation == SM_OT_SAME) == bStart) ? sIvl.GetMin() : sIvl.GetMax(), sUV) != SM_SUCCESS)
+    { return FALSE; }
+  rUV.Set(sUV.x, sUV.y);
+  return TRUE;
+} // end sm_UVCurveEnd
+
+/*******************************************************************//**
+PURPOSE: Give the edgeuses of a face without UV trim curve the UV curves,
+   on the face's surface, that run along their edges.
+
+NOTES: Added in smlib-rs. A candidate goes, with its parameters mapped
+   onto the edge's, to an edgeuse whose edge runs through the surface's
+   points along it, and with pOptEdges only to the edge given for it; it
+   is taken out of rCandidates. On a seam, whose
+   two edgeuses are on the face, it must also start where the edgeuse
+   before it in the loop ends and end where the one after it starts.
+***********************************************************************/
+void sm_SetMatchingUVTrimCurves
+  (const SmFace                * pFace,        // in : face whose edgeuses to give UV trim curves
+   SmTArray<SmBSplineCurve*>   & rCandidates,  // i/o: UV curves; the ones taken set to NULL
+   const SmTArray<SmEdge*>     * pOptEdges)    // in : optional edge each candidate is for, NULL = any edge
+{
+  const SmSurface * pSurface = pFace->GetSurface();
+  SmExtent2d        sDomain  = pFace->GetUVDomain();
+  double            dUVTol   = 1.0e-6 * (sDomain.GetUInterval().GetLength() + sDomain.GetVInterval().GetLength());
+  SM_PTR_ARRAY(sLoopuses,SmLoopuse,32);
+  SM_PTR_ARRAY(sEdgeuses,SmEdgeuse,64);
+  pFace->GetUpwardLoopuses(sLoopuses);
+  for (ULONG lPass=0; lPass<2; lPass++)
+    {
+      for (ULONG ii=0; ii<sLoopuses.GetSize(); ii++)
+        {
+          sLoopuses[ii]->GetEdgeuses(sEdgeuses);
+          ULONG lNumEUs = sEdgeuses.GetSize();
+          for (ULONG jj=0; jj<lNumEUs; jj++)
+            {
+              SmEdgeuse * pEU    = sEdgeuses[jj];
+              SmEdgeuse * pOther = pEU->GetRadial();
+              SmEdge    * pEdge  = pEU->GetEdge();
+              SmBoolean   bSeam  = pOther != NULL && pOther != pEU && pOther != pEU->GetMate() && pOther->GetFace() == pFace;
+              if (   pEU->GetUVTrimCurve() != NULL
+                  || pEdge == NULL || pEdge->GetCurve() == NULL
+                  || bSeam != (lPass == 1))
+                { continue; }
+              SmPoint2d sBefore, sAfter;
+              if (bSeam)
+                {
+                  const SmEdgeuse * pPrev = sEdgeuses[(jj + lNumEUs - 1) % lNumEUs];
+                  const SmEdgeuse * pNext = sEdgeuses[(jj + 1) % lNumEUs];
+                  if (   pPrev == pEU || pNext == pEU
+                      || pPrev->GetUVTrimCurve() == NULL || pNext->GetUVTrimCurve() == NULL
+                      || !sm_UVCurveEnd(pPrev->GetUVTrimCurve(), pPrev->GetOrientation(), FALSE, sBefore)
+                      || !sm_UVCurveEnd(pNext->GetUVTrimCurve(), pNext->GetOrientation(), TRUE, sAfter))
+                    { continue; }
+                }
+              for (ULONG kk=0; kk<rCandidates.GetSize(); kk++)
+                {
+                  SmBSplineCurve * pUVCurve = rCandidates[kk];
+                  if (   pUVCurve == NULL
+                      || (pOptEdges != NULL && (*pOptEdges)[kk] != pEdge)
+                      || !sm_UVCurveRunsAlongEdge(pSurface, pEdge, pUVCurve))
+                    { continue; }
+                  SmExtent1d sIvl      = pEdge->GetInterval();
+                  SmExtent1d sUVIvl    = pUVCurve->GetNaturalInterval();
+                  double     dParamTol = SM_EFF_ZERO * (1.0 + smos_Fabs(sIvl.GetMin()) + smos_Fabs(sIvl.GetMax()));
+                  if (   (   smos_Fabs(sUVIvl.GetMin() - sIvl.GetMin()) > dParamTol
+                          || smos_Fabs(sUVIvl.GetMax() - sIvl.GetMax()) > dParamTol)
+                      && pUVCurve->EditParameterization(sIvl, FALSE) != SM_SUCCESS)
+                    { continue; }
+                  SmPoint2d sStart, sEnd;
+                  if (   bSeam
+                      && (   !sm_UVCurveEnd(pUVCurve, pEU->GetOrientation(), TRUE, sStart)
+                          || !sm_UVCurveEnd(pUVCurve, pEU->GetOrientation(), FALSE, sEnd)
+                          || sStart.DistanceBetween(sBefore) > dUVTol
+                          || sEnd.DistanceBetween(sAfter) > dUVTol))
+                    { continue; }
+                  pEU->SetUVTrimCurve(pUVCurve, 0.0, TRUE);
+                  rCandidates[kk] = NULL;
+                  break;
+                }
+            }
+        }
+    }
+} // end sm_SetMatchingUVTrimCurves

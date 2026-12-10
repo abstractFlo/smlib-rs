@@ -1098,69 +1098,6 @@ static void sm_OrderEdgeusesByBrep
 } // end sm_OrderEdgeusesByBrep
 
 /*******************************************************************//**
-PURPOSE: Static helper: give the edgeuses of a face made from lifted UV
-   curves those UV curves as their UV trim curves.
-
-NOTES: A candidate goes to an edgeuse whose edge has the candidate's
-   interval and runs through the surface's points at its start, middle
-   and end; it is taken out of rCandidates. Seams, whose two edgeuses are
-   on the face, are left to be dropped.
-***********************************************************************/
-static void sm_SetLiftedUVTrimCurves
-  (const SmFace              * pFace,        // in : face made from the lifts of rCandidates
-   SmTArray<SmBSplineCurve*> & rCandidates)  // i/o: UV curves; the ones taken set to NULL
-{
-  const SmSurface * pSurface = pFace->GetSurface();
-  SM_PTR_ARRAY(sLoopuses,SmLoopuse,32);
-  SM_PTR_ARRAY(sEdgeuses,SmEdgeuse,64);
-  pFace->GetUpwardLoopuses(sLoopuses);
-  for (ULONG ii=0; ii<sLoopuses.GetSize(); ii++)
-    {
-      sLoopuses[ii]->GetEdgeuses(sEdgeuses);
-      for (ULONG jj=0; jj<sEdgeuses.GetSize(); jj++)
-        {
-          SmEdgeuse * pEU    = sEdgeuses[jj];
-          SmEdgeuse * pOther = pEU->GetRadial();
-          SmEdge    * pEdge  = pEU->GetEdge();
-          if (   pEU->GetUVTrimCurve() != NULL
-              || pEdge == NULL || pEdge->GetCurve() == NULL
-              || (pOther != NULL && pOther != pEU && pOther != pEU->GetMate() && pOther->GetFace() == pFace))
-            { continue; }
-          SmExtent1d sIvl = pEdge->GetInterval();
-          double     dTol = pEdge->GetTolerance();
-          double     adT[3] = { sIvl.GetMin(), sIvl.Evaluate(0.5), sIvl.GetMax() };
-          SmPoint3d  asEdgePoints[3];
-          SmBoolean  bEvaluated = TRUE;
-          for (ULONG kk=0; kk<3; kk++)
-            { bEvaluated = bEvaluated && pEdge->GetCurve()->EvaluatePoint(adT[kk], asEdgePoints[kk]) == SM_SUCCESS; }
-          if (!bEvaluated) { continue; }
-          for (ULONG kk=0; kk<rCandidates.GetSize(); kk++)
-            {
-              SmBSplineCurve * pUVCurve = rCandidates[kk];
-              if (pUVCurve == NULL) { continue; }
-              SmExtent1d sUVIvl = pUVCurve->GetNaturalInterval();
-              double     dParamTol = SM_EFF_ZERO * (1.0 + smos_Fabs(sIvl.GetMin()) + smos_Fabs(sIvl.GetMax()));
-              if (   smos_Fabs(sUVIvl.GetMin() - sIvl.GetMin()) > dParamTol
-                  || smos_Fabs(sUVIvl.GetMax() - sIvl.GetMax()) > dParamTol)
-                { continue; }
-              SmBoolean bOnEdge = TRUE;
-              for (ULONG ll=0; ll<3 && bOnEdge; ll++)
-                {
-                  SmPoint3d sUV, sOnSurface;
-                  bOnEdge =    pUVCurve->EvaluatePoint(adT[ll], sUV) == SM_SUCCESS
-                            && pSurface->EvaluatePoint(SmPoint2d(sUV.x, sUV.y), sOnSurface) == SM_SUCCESS
-                            && sOnSurface.DistanceBetween(asEdgePoints[ll]) <= dTol;
-                }
-              if (!bOnEdge) { continue; }
-              pEU->SetUVTrimCurve(pUVCurve, 0.0, TRUE);
-              rCandidates[kk] = NULL;
-              break;
-            }
-        }
-    }
-} // end sm_SetLiftedUVTrimCurves
-
-/*******************************************************************//**
 PURPOSE: Static helper: the box of the UV trim curves of a face, as
    SmFace::CalculateUVDomainFromUVTrimCurves gives it unlimited.
 
@@ -3988,7 +3925,7 @@ static ULONG lDebugCount = 0 ;
 
             NER( pNewFace );
 
-            sm_SetLiftedUVTrimCurves(pNewFace, sLiftedUVCurves);
+            sm_SetMatchingUVTrimCurves(pNewFace, sLiftedUVCurves);
 
             pFU->GetFace()->Notify( SM_NO_COPY, pNewFace, SM_NO_GET_BREP( pNewFace ), SM_NO_GET_BREP( pFU->GetFace() ) );
 

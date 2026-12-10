@@ -1009,6 +1009,9 @@ public:
 
 } ; // end class SmFace
 
+SM_EXPORT void sm_SetMatchingUVTrimCurves(const SmFace * pFace, SmTArray<SmBSplineCurve*> & rCandidates,
+                                          const SmTArray<SmEdge*> * pOptEdges = NULL) ;
+
 // GWC:BIND_TEMPLATE_MOVE     SM_TARRAY_TEMPLATE_PREDECLARATION(SmFace*) ;
 
 #endif // !__SMFACE_H__

@@ -7463,6 +7463,9 @@ static ULONG lDebugCount = 0 ;
     SmTArray<SmLoopuse*>   sLoopuses    (256,pData3);
     SmTArray<ULONG>        sEdgeLoops   (32, pData4);
     SmTArray<SmVertexuse*> sVertexuses  (32, pData5);
+    SmTArray<SmBSplineCurve*>     sUVCurves;
+    SmObjsDelete<SmBSplineCurve*> sCleanUVCurves(&sUVCurves);
+    SmTArray<SmEdge*>             sUVCurveEdges;
 
     // for every Faceuse->Loopuse
     pFaceuseToMakeInBrep->GetLoopuses(sLoopuses);
@@ -7622,6 +7625,13 @@ static ULONG lDebugCount = 0 ;
 #endif // SM_DEBUG_CODE
             // add the classified radial sector's Edgeuse to the sFaceEdgeuses list
             sFaceEdgeuses.Add(pFoundEU);
+            SmBSplineCurve * pUVCurve = pEU->GetUVTrimCurve();
+            SmBSplineCurve * pUVCopy  = NULL;
+            if (pUVCurve != NULL && pUVCurve->Copy(*pContext, pUVCopy) == SM_SUCCESS && pUVCopy != NULL)
+              {
+                sUVCurves.Add(pUVCopy);
+                sUVCurveEdges.Add(pBrepEdge);
+              }
           } // end iter every loopuse->edgeuse
       } // end iter every Loopuse
 
@@ -7731,6 +7741,10 @@ static ULONG lDebugCount = 0 ;
 
     if ( eStat != SM_SUCCESS )
       { SER( eStat ); }
+
+    // pNewSurface copies pFaceToMake's surface: its UV trim curves hold there too, instead of drops
+    // of the edges made when they are first needed
+    sm_SetMatchingUVTrimCurves(pNewFace, sUVCurves, &sUVCurveEdges);
 
     SER( m_vTI.Relate( pNewFace, pFaceToMake ));
 

@@ -75,6 +75,15 @@ NVIDIA's its SMLib is based on.
   of 21 runs, before → after), hollowed to a 2 mm wall: a box 80 × 50 × 30 rounded on every edge
   84.8 → 69.6 ms, the box with its upright edges rounded 35.3 → 29.7 ms, a cylinder 15.4 →
   12.8 ms, a cone 21.9 → 20.0 ms, a plate with a boss 15.8 → 14.2 ms.
+- Booleans, rounds and `Brep::shell` take less time, with the same faces and edges: a face a
+  boolean copies into its result takes the trim curves it has, on a seam too, instead of having
+  them worked out again when they are first needed. Volumes move by about 1e-10 of themselves at
+  most; the shell of a box with rounded upright edges comes 1.8e-8 from the formula instead of
+  3.1e-8. Measured on one machine (median of alternating runs, before → after): hollowed to a 2 mm
+  wall, a cylinder 12.8 → 11.2 ms, a cone 19.9 → 17.1 ms, a plate with a boss 14.2 → 11.9 ms, a box
+  rounded on every edge 70.9 → 67.2 ms, the box with its upright edges rounded 29.8 → 28.3 ms; with
+  `examples/rounds_bench.rs`, a knob with 48 rounded grooves 3068 → 2959 ms, a heatsink 1158 →
+  1106 ms (its union 161 → 134 ms), a plate with 600 holes 2706 → 2606 ms.
 
 ## [0.1.19] - 2026-12-07
 
