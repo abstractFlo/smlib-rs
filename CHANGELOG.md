@@ -107,6 +107,9 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- `Face::set_tag` keeps all 64 bits of the tag on Windows and in WebAssembly; the upper 32 were lost
+  there without an error.
+
 - A round's corner patch with five or more sides (a set-back corner, for one) is tangent to the
   rounds along its whole border; it used to kink by up to about 5° between the ends of a round's
   cross-section.

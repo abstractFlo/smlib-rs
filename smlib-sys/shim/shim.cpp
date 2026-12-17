@@ -583,12 +583,17 @@ void cs_face_user_ids(const CsFace* value, int64_t ids[2])
 // above SMLib's own attribute ids (below 10000), as SmAttribute.h asks of applications
 static const ULONG ORIGIN_TAG_ATTRIBUTE = 10101;
 
+// SMLib's attributes hold whole numbers as C longs, 32 bits on Windows and in WebAssembly: a tag is
+// kept as its lower and its upper half.
+
 int cs_face_tag(const CsFace* value, int64_t* tag)
 {
     const SmAttribute* attribute = asFace(value)->FindAttribute(ORIGIN_TAG_ATTRIBUTE);
-    const SmLongAttribute* origin = attribute ? dynamic_cast<const SmLongAttribute*>(attribute) : nullptr;
-    if (!origin) return 0;
-    *tag = static_cast<int64_t>(origin->GetValue());
+    if (!attribute || attribute->GetNumLongElements() != 2) return 0;
+    const long* halves = attribute->GetLongElementsAddress();
+    const uint64_t lower = static_cast<uint32_t>(halves[0]);
+    const uint64_t upper = static_cast<uint32_t>(halves[1]);
+    *tag = static_cast<int64_t>(upper << 32 | lower);
     return 1;
 }
 
@@ -597,7 +602,11 @@ int cs_face_set_tag(const CsFace* value, int64_t tag)
     CS_TRY
     SmFace* face = asFace(value);
     if (SmAttribute* old = face->FindAttribute(ORIGIN_TAG_ATTRIBUTE)) face->RemoveAttribute(old);
-    face->AddAttribute(new (*face->GetContext()) SmLongAttribute(ORIGIN_TAG_ATTRIBUTE, static_cast<long>(tag), SM_AB_COPY));
+    const uint64_t bits = static_cast<uint64_t>(tag);
+    SmTArray<long> halves;
+    halves.Add(static_cast<long>(static_cast<int32_t>(static_cast<uint32_t>(bits))));
+    halves.Add(static_cast<long>(static_cast<int32_t>(static_cast<uint32_t>(bits >> 32))));
+    face->AddAttribute(new (*face->GetContext()) SmGenericAttribute(ORIGIN_TAG_ATTRIBUTE, SM_AB_COPY, halves, SmTArray<double>(), SmTArray<char>()));
     return 0;
     CS_CATCH("SmAObject::AddAttribute")
 }
