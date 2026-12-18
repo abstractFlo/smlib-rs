@@ -111,6 +111,10 @@ NVIDIA's its SMLib is based on.
   top of an L-shaped block) end on a flat triangle there. 0.1.19 filled the corner with a slightly
   curved face; commits after it made a patch that bulged far out of the body, which still counted as
   a solid.
+- The round rim of a hole that opens to a side of a body is chamfered and rounded wherever the opening
+  lies, as a whole and in pieces. Whether it worked or failed with an error went by rounding noise: at
+  the cylinder's seam SMLib asked whether the smooth edge there is convex, and a strip that ran on
+  round the cylinder past its own other end had two places for each of its ends.
 - Chamfers and rounds that do not fit a corner end with an error in four cases where they crashed the
   process: a corner's edge, a rail or a rail's neighbouring face SMLib had not been able to work out,
   and a corner given up halfway. Found with random chamfers; 6000 of them no longer crash.

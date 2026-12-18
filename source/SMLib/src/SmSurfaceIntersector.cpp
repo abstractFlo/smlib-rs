@@ -5064,6 +5064,15 @@ static ULONG lDebugCount = 0 ;
       //     step size is used in the surface UV domains to get next UV guess points
       SER(ComputeStepSize(*pTSP,dStepSize,dStepSize));
 
+      // smlib-rs: a clipped extension ends a hair beyond its limit. Steps on an arc are long enough to
+      // carry it past its own other end.
+      double dMaxStepSize = SM_BIG_DOUBLE;
+      if (m_bDoingExtensionClipping && m_dLastThroughParmeter != 0.0)
+        {
+          dMaxStepSize = m_dLastThroughParmeter + 1.001 * m_dExtensionDistance - pTSP->m_dCurveParameter;
+          if (dStepSize > dMaxStepSize) { dStepSize = dMaxStepSize; }
+        }
+
       // 4c. allocate/init a new SmTsectPnt object
       pNextTSP  = (SmTsectPnt*)m_vTSPntMgr.GetNewElement();
       pNextTSP->m_ePointType = SM_IP_UNKNOWN;
@@ -5249,7 +5258,9 @@ static ULONG lDebugCount = 0 ;
           while (bFoundGoodPoint && !bClipped) 
             {
               // increase stepSize geometrically
-              dStepSize *= 1.5;
+              if (dStepSize >= dMaxStepSize)
+                { break; }
+              dStepSize = smos_Min( 1.5 * dStepSize, dMaxStepSize );
 
               // get NextPoint for given stepSize (set bFoundGoodPoint
               //   == TRUE when NextPoint passes all usability tests)
@@ -6963,6 +6974,8 @@ static ULONG lDebugCount = 0 ;
 
   // If we need to trace beyond the end, setup a clipping criteria to
   // avoid tracing too far from the end
+  m_bDoingExtensionClipping = FALSE;
+  m_dLastThroughParmeter    = 0.0;
   if (m_dExtensionDistance > 0.0) 
     {
       if (bExtendAfterEnd && m_pEndPoint == NULL) 
@@ -7004,6 +7017,13 @@ static ULONG lDebugCount = 0 ;
                                          //   so oldParamRange[0,max] is the same as
                                          //      newParamRange[0,max] (just running in opposite dirs]
           m_dCurveTraceDirection *= -1.0;
+          // smlib-rs: the extension before the start is clipped as the one beyond the end is; reversed,
+          // the start is the last point so far
+          if (m_dExtensionDistance > 0.0)
+            {
+              m_bDoingExtensionClipping = TRUE;
+              m_dLastThroughParmeter    = m_vCurvePoints.GetLastNode()->m_dCurveParameter;
+            }
           SER(TraceCurve(*pTSP,s3DCurves));
 
         // a cusp will be made if TraceCurve reversed directions on the last call

@@ -2107,8 +2107,19 @@ static int sbDumpFVUs=0;
   if (   (m_bExtendAfter || m_bExtendBefore)
       && pEdgeCurve->IsArc(5, m_dThisApproxTol3d, sRefFrame, dRadius, dStartAng, dEndAng))
     {
-      // set max extension distance
-      sFI.SetExtensionDistance(smos_Fabs(5.0*pOffsetSrf1->GetOffsetDistance()));
+      // smlib-rs: the fillet may run on until it nearly meets its own other end, and no further. Where it
+      // went round more than once (beside a full cylinder), a point of a rail had two parameters, and
+      // rounding noise chose between them. The part of the circle without the edge is shared between the
+      // ends that run on; before, only the one behind the edge was held back, by 5 offset distances,
+      // which is too short where the edge ends on a face at a sharp angle.
+      SmPoint3d sCenterLinePnt;
+      SER(pOffsetSrf1->EvaluatePoint( sTsectPnts[0]->UVPos(0), sCenterLinePnt ));
+      SmVector3d sAxisDir = sRefFrame.GetZAxis();
+      SmVector3d sFromAxis = sCenterLinePnt - sRefFrame.GetOrigin();
+      sFromAxis = sFromAxis - sAxisDir * ( sFromAxis.Dot( sAxisDir ) / sAxisDir.LengthSquared() );
+      double dFreeAngle = 2.0*SM_PI - pEdgeCurve->ApproximateLength( sIvl, 64 ) / dRadius;
+      double dEnds      = ( m_bExtendBefore && m_bExtendAfter ) ? 2.0 : 1.0;
+      sFI.SetExtensionDistance( smos_Max( 0.9 * dFreeAngle * sFromAxis.Length() / dEnds, (double)m_dThisApproxTol3d ));
     }
 
   // locals

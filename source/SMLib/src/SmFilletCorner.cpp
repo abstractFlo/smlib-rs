@@ -6256,7 +6256,9 @@ int iDebugLevel = 0;
   // round of an earlier fillet, filleted only in part). The rail on the face both edges share
   // never meets that side edge, and the end face, tangent to the other fillet side face, only
   // touches the fillet: the fillet ends at its cross section through the vertex instead.
-  if ( ! bClosedSideEdge && ! bMixedCvxty && lTotalEUs == 3 )
+  // A smooth seam is neither convex nor concave, so what same_convexity_edges() says of it is
+  // rounding noise: only the edge run into has to agree with the filleted one.
+  if ( ! bClosedSideEdge && lTotalEUs == 3 )
     {
       double dTanTolDeg = SM_RAD2DEG( m_dTangencyTolRadians );
       for ( ULONG lRunOn = 0; lRunOn < 2; lRunOn++ )
@@ -6264,6 +6266,7 @@ int iDebugLevel = 0;
           SmEdge * pRunOnEdge = pEU[ lRunOn ]->GetEdge();
           SmEdge * pSeamEdge  = pEU[ 1-lRunOn ]->GetEdge();
           if (   pRunOnEdge != pFilEdgeuse->GetEdge()
+              && bSideEdgeSameCvxty[ lRunOn ]
               && sm_TestG1Continuity( m_cpVertex, pFilEdgeuse->GetEdge(), pRunOnEdge, dTanTolDeg, NULL, iDebugLevel )
               && pSeamEdge->IsTangentEdge( dTanTolDeg ) )
             {
