@@ -114,7 +114,9 @@ NVIDIA's its SMLib is based on.
 - The round rim of a hole that opens to a side of a body is chamfered and rounded wherever the opening
   lies, as a whole and in pieces. Whether it worked or failed with an error went by rounding noise: at
   the cylinder's seam SMLib asked whether the smooth edge there is convex, and a strip that ran on
-  round the cylinder past its own other end had two places for each of its ends.
+  round the cylinder past its own other end had two places for each of its ends. As before, where the
+  rim meets the side at less than 10 degrees (the hole only scratches it), the strip ends square at
+  the side instead of running on over it, so it takes off too little.
 - Chamfers and rounds that do not fit a corner end with an error in four cases where they crashed the
   process: a corner's edge, a rail or a rail's neighbouring face SMLib had not been able to work out,
   and a corner given up halfway. Found with random chamfers; 6000 of them no longer crash.
