@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 
 struct Target {
     operating_system: String,
-    architecture: String,
     msvc: bool,
     atomics: bool,
 }
@@ -23,7 +22,6 @@ impl Target {
         let variable = |name: &str| env::var(name).unwrap_or_default();
         Target {
             operating_system: variable("CARGO_CFG_TARGET_OS"),
-            architecture: variable("CARGO_CFG_TARGET_ARCH"),
             msvc: variable("CARGO_CFG_TARGET_ENV") == "msvc",
             atomics: variable("CARGO_CFG_TARGET_FEATURE").split(',').any(|feature| feature == "atomics"),
         }
