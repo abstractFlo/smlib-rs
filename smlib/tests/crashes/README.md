@@ -6,7 +6,8 @@ runs them; every one must end with a result or a clean error.
 Each case is `<name>.txt` (a body in SMLib's native text format, as `Brep::write_to_file` writes
 it) and `<name>.json` (the operation, the indices of its edges in `Brep::edges()`, its sizes; for
 `fillet_per_edge` one radius and one cross-section per edge, as SMLib's
-`SmFilletSurfaceGeneratorType`: linear 1, circular 2, blend 3).
+`SmFilletSurfaceGeneratorType`: linear 1, circular 2, blend 3; for `chamfer` one distance for both
+faces of every edge).
 
 - **fillet-flange, fillet-round-errors**: a fillet meeting a corner SMLib has no case for left the
   vertex mapped to its array of edgeuses, which was then taken for a corner (`SmFilletExecutive`,
@@ -24,3 +25,11 @@ it) and `<name>.json` (the operation, the indices of its edges in `Brep::edges()
 - **unclamped-spline-prism**: a prism on a closed periodic B-spline with an unclamped knot vector,
   as OpenCASCADE writes them to STEP. Its volume crashed in the Bezier split; `SmClampNurbs`
   clamps it on read. The volume must be the profile's area times the height.
+- **chamfer-corner-edge-without-curve, chamfer-rail-without-uv-curve, chamfer-rail-over-a-missing-face**:
+  chamfers of random bodies at distances that mostly do not fit. SMLib went on with what it had not
+  been able to work out: a corner's edge without a curve (`SmFilletGeom::MakeFaceBrep`), a rail
+  without a UV curve (`JoinVertsByCapping`), a rail running over an edge without a face on its other
+  side (`SmFilletSolver::CreateCliffRollOverSideFG`).
+- **chamfer-corner-given-up**: three edges of a prism, 5 mm where 2 mm does not fit either. Two
+  corners were being turned into one when that was given up, and the vertices they shared by then
+  were deleted by each of them (`SmFilletExecutive::TestAndConvertBigRadFillet`).

@@ -3,7 +3,7 @@
 //! clean error; a crash fails the test run.
 
 use serde_json::Value;
-use smlib::{thread, Brep, CrossSection, EdgeHandle};
+use smlib::{thread, Brep, CrossSection, EdgeHandle, FaceHandle};
 use std::path::PathBuf;
 
 fn case_folder() -> PathBuf {
@@ -37,6 +37,16 @@ fn run_case(name: &str) {
                 })
                 .collect();
             let outcome = body.fillet_edges_per_edge(&edges, &numbers("radii"), &sections, 1, 1.0);
+            println!("{name}: {:?}", outcome.map_err(|error| error.message));
+        }
+        "chamfer" => {
+            // both faces set back by the same distance, so which of the two is the first is all the same
+            let faces: Vec<FaceHandle> = {
+                let every = body.edges();
+                case["edges"].as_array().unwrap().iter().map(|index| every[index.as_u64().unwrap() as usize].faces()[0].handle()).collect()
+            };
+            let distances = vec![case["distance"].as_f64().unwrap(); edges.len()];
+            let outcome = body.chamfer_two_distances(&edges, &faces, &distances, &distances);
             println!("{name}: {:?}", outcome.map_err(|error| error.message));
         }
         "volume" => {
@@ -78,4 +88,24 @@ fn fillet_seams_stale_vertex_mate() {
 #[test]
 fn unclamped_spline_prism() {
     run_case("unclamped-spline-prism");
+}
+
+#[test]
+fn chamfer_corner_edge_without_curve() {
+    run_case("chamfer-corner-edge-without-curve");
+}
+
+#[test]
+fn chamfer_corner_given_up() {
+    run_case("chamfer-corner-given-up");
+}
+
+#[test]
+fn chamfer_rail_over_a_missing_face() {
+    run_case("chamfer-rail-over-a-missing-face");
+}
+
+#[test]
+fn chamfer_rail_without_uv_curve() {
+    run_case("chamfer-rail-without-uv-curve");
 }

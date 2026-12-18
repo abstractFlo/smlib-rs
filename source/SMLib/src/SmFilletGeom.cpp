@@ -9146,6 +9146,10 @@ static SmStatus JoinVertsByCapping
   SM_REF1(iDebugLevel);
 #endif // SM_DEBUG_CODE
 
+  // smlib-rs: a rail that could not be worked out has no UV curve
+  NER(pUVCurve1);
+  NER(pUVCurve2);
+
   // locals
   SmPoint3d        sPnt;
   SmExtent1d       sIvl1    = pUVCurve1->GetNaturalInterval();
@@ -9793,6 +9797,8 @@ iDebugLevel = DebugLevel();
   for ( long m=s3DCurves1.GetSize()-1; m>=0; m-- )
     {
       SmCurve * pCurve = s3DCurves1[m];
+      // smlib-rs: the edge of a corner that could not be worked out has no curve
+      NER( pCurve );
       if ( pCurve->IsDegenerate() )
         {
           s3DCurves1.RemoveAt(m);

@@ -111,6 +111,9 @@ NVIDIA's its SMLib is based on.
   top of an L-shaped block) end on a flat triangle there. 0.1.19 filled the corner with a slightly
   curved face; commits after it made a patch that bulged far out of the body, which still counted as
   a solid.
+- Chamfers and rounds that do not fit a corner end with an error in four cases where they crashed the
+  process: a corner's edge, a rail or a rail's neighbouring face SMLib had not been able to work out,
+  and a corner given up halfway. Found with random chamfers; 6000 of them no longer crash.
 - `Face::set_tag` keeps all 64 bits of the tag on Windows and in WebAssembly; the upper 32 were lost
   there without an error.
 

@@ -6679,6 +6679,9 @@ SmBoolean bDebugMe0=FALSE;
       }
 #endif // SM_DEBUG_CODE
 
+  // smlib-rs: a rail can run over an edge whose other face was not found
+  NER( pSideFace );
+
   // Pick the SideSurface to extend - either pSideFace->GetSurface() or its copy
   
   // gwc: I think pSideSurface no longer has to be a BBSplineSurface - replace 1 line

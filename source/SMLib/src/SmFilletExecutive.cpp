@@ -4620,6 +4620,12 @@ SmBoolean bDebugMe = FALSE;
         }
     }
 
+    // smlib-rs: checked before anything is taken apart. Given up later, the new corner and the two old
+    // ones each deleted the vertices they shared.
+    if (pStartCorner->m_vEdges.GetSize() != 1 || pEndCorner->m_vEdges.GetSize() != 1) {
+        SER(SM_ERR);
+    }
+
     SM_ASSERT((pFG->GetRail(lRailToSqeeze)) != NULL) ; delete (pFG->GetRail(lRailToSqeeze)) ;
     pFG->SetRail(lRailToSqeeze,NULL);
 
@@ -4675,9 +4681,6 @@ SmBoolean bDebugMe = FALSE;
     // the new corner in an oriented order
     pRail->SetFilletCorner(pNewCorner);
     pNewCorner->m_vEdges.Add(pRail);
-    if (pEndCorner->m_vEdges.GetSize() != 1) {
-        SER(SM_ERR);
-    }
     SmFilletEdge * pEndCrossSection = pEndCorner->m_vEdges[0];
     if (pEndCrossSection->GetVertex() != pEndV[1-lRailToSqeeze]) {
         // Reverse the edge
@@ -4688,9 +4691,6 @@ SmBoolean bDebugMe = FALSE;
     pEndCrossSection->SetFilletCorner(pNewCorner);
     pNewCorner->m_vEdges.Add(pEndCrossSection);
 
-    if (pStartCorner->m_vEdges.GetSize() != 1) {
-        SER(SM_ERR);
-    }
     SmFilletEdge * pStartCrossSection = pStartCorner->m_vEdges[0];
     if (pStartCrossSection->GetVertex() != pStartV[lRailToSqeeze]) {
         // Reverse the edge
