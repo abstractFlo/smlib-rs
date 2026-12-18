@@ -879,6 +879,8 @@ SmBoolean bDebugMe=FALSE;
           if ( pOtherObj == NULL )
             { continue; }
         }
+      else if ( pEdge->FindAttribute( SM_AI_FILLET_KEEP_EDGE ) != NULL ) // smlib-rs: it was there before the fillet
+        { continue; }
 
       // skip NonTopological edges - side effect - one Surface may be expanded to 'cover' the other
       SmExtent2d sMergedFaceDomain;

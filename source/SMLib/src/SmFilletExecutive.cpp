@@ -3177,6 +3177,47 @@ SmBoolean bDebugMe = FALSE;
 } // end SmFilletExecutive::DoPiecewiseMerge
 
 /*******************************************************************//**
+PURPOSE: Marks the edges along which two faces of the body meet smoothly before it is filleted, so
+    that SmMerge::BooleanPostProcess removes only edges the fillet makes.
+
+NOTES: Added in smlib-rs. Without it a fillet merged any two faces on one surface anywhere in the
+    body, so faces it has nothing to do with were lost. A mark goes along when its edge is split, and
+    all are taken off at the end, also when the fillet fails.
+***********************************************************************/
+class SmFilletKeepEdges
+{
+public:
+  explicit SmFilletKeepEdges( SmBrep & rBrep ) : m_rBrep( rBrep )
+    {
+      SmTArray<SmEdge*> sEdges ;
+      m_rBrep.GetEdges( sEdges ) ;
+      for( ULONG ii=0; ii<sEdges.GetSize(); ii++ )
+        {
+          SmTArray<SmFace*> sFaces ;
+          sEdges[ii]->GetFaces( sFaces ) ;
+          if( sFaces.GetSize() == 2 && sFaces[0] != sFaces[1] && sEdges[ii]->IsTangentEdge( 1.0 ) )
+            { sEdges[ii]->AddAttribute( new (*sEdges[ii]->GetContext()) SmLongAttribute( SM_AI_FILLET_KEEP_EDGE, 1 ) ) ; }
+        }
+    }
+  ~SmFilletKeepEdges()
+    {
+      SmTArray<SmEdge*> sEdges ;
+      m_rBrep.GetEdges( sEdges ) ;
+      for( ULONG ii=0; ii<sEdges.GetSize(); ii++ )
+        {
+          SmAttribute * pMark = sEdges[ii]->FindAttribute( SM_AI_FILLET_KEEP_EDGE ) ;
+          if( pMark != NULL )
+            { sEdges[ii]->RemoveAttribute( pMark ) ; }
+        }
+    }
+  SmFilletKeepEdges( const SmFilletKeepEdges & ) = delete ;
+  SmFilletKeepEdges & operator=( const SmFilletKeepEdges & ) = delete ;
+
+private:
+  SmBrep & m_rBrep ;
+} ; // end class SmFilletKeepEdges
+
+/*******************************************************************//**
 PURPOSE: Do edge & corner filleting per users specification. Creates
     m_pFilletBrep fillet-brep first, then merges the results into 
     m_pTargetBrep original brep.
@@ -3187,6 +3228,8 @@ NOTES: Stitching operations will be performed after fillet surfaces are created.
 SmStatus SmFilletExecutive::DoFilleting
   ( SmFilletErrorInfo * pOptFilletErrorInfo )
 {
+  SmFilletKeepEdges sKeepEdges( *m_pTargetBrep ) ;
+
   SmTemporaryChangeValue< SmBoolean > sDoingBool( SM_CONST_CAST(SmContext*, &m_crContext)->GetDoingBooleanRef(), TRUE );
 
   // remember that we're using the SmTopologyIntersector and the SmCurveClassification code for fillets

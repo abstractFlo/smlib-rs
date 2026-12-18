@@ -3,7 +3,9 @@
 //! of faces made into one the smaller tag stays.
 //! Where a C `long` has 32 bits (WebAssembly, Windows) the upper half was once lost without an error.
 
-use smlib::{boolean_difference, boolean_union, create_box, create_cylinder, thread, Brep, CrossSection};
+use smlib::{
+    boolean_difference, boolean_union, create_box, create_cylinder, create_line_segment, linear_sweep, thread, Brep, CrossSection,
+};
 
 /// One per face of a box: past 32 bits, negative, the ends of the range, and zero.
 const TAGS: [i64; 6] = [7 << 32, -3, i64::MAX, i64::MIN, 0, 0x1234_5678_9ABC_DEF0];
@@ -126,5 +128,44 @@ fn merged_faces_keep_the_smaller() {
         let [plate, block] = plate_and_block();
         let (first, second) = if round % 2 == 0 { (plate, block) } else { (block, plate) };
         assert_eq!(bottom(&boolean_union(first, second).unwrap()), expected, "round {round}");
+    }
+}
+
+/// An outline with a point in the middle of a straight side gives two side faces in one plane. A
+/// chamfer or a round leaves both, whichever edge it is on: it once made them one anywhere in the body.
+#[test]
+fn faces_in_one_plane_kept_by_chamfer_and_fillet() {
+    thread::start();
+    let corners = [[0.0, 0.0], [15.0, 0.0], [40.0, 0.0], [40.0, 20.0], [0.0, 20.0]].map(|[x, y]| [x, y, 0.0]);
+    let outline: Vec<_> = (0..5).map(|at| create_line_segment(corners[at], corners[(at + 1) % 5]).unwrap()).collect();
+    let plate = linear_sweep(&outline, [0.0, 0.0, 1.0], 10.0, true).unwrap();
+    for (face, tag) in plate.faces().iter().zip(0..) {
+        face.set_tag(tag).unwrap();
+    }
+    assert_eq!(plate.edge_count(), 15);
+    for at in 0..15 {
+        let edges = plate.edges();
+        let (from, to) = edges[at].vertices();
+        let ends = [from, to].map(|end| end.unwrap().point().unwrap());
+        if ends.iter().all(|[x, y, _]| *x == 15.0 && *y == 0.0) {
+            continue; // between the two faces in one plane
+        }
+        // a strip that ends beside the other of the two faces is closed by a face of its own
+        let in_the_middle = ends.iter().filter(|[x, y, _]| *x == 15.0 && *y == 0.0).count();
+        let length = edges[at].length(1e-9).unwrap();
+        for (round, section) in [(false, 0.5), (true, 1.0 - std::f64::consts::FRAC_PI_4)] {
+            let mut body = plate.copy().unwrap();
+            let edge = body.edges()[at].handle();
+            let beside = body.edges()[at].faces()[0].handle();
+            if round {
+                body.fillet_edges(&[edge], 1.0, CrossSection::Circular, 1, 1.0).unwrap();
+            } else {
+                body.chamfer_two_distances(&[edge], &[beside], &[1.0], &[1.0]).unwrap();
+            }
+            assert_eq!(tags(&body), [0, 1, 2, 3, 4, 5, 6], "edge {at}");
+            assert_eq!(body.face_count(), 8 + in_the_middle, "edge {at}");
+            let volume = body.volume(1e-6).unwrap();
+            assert!((volume - (8000.0 - section * length)).abs() < 1e-3, "edge {at}: {volume}");
+        }
     }
 }

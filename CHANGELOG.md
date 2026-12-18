@@ -114,6 +114,9 @@ NVIDIA's its SMLib is based on.
 - Chamfers and rounds that do not fit a corner end with an error in four cases where they crashed the
   process: a corner's edge, a rail or a rail's neighbouring face SMLib had not been able to work out,
   and a corner given up halfway. Found with random chamfers; 6000 of them no longer crash.
+- A chamfer or a round no longer merges two faces on one surface (the sides beside a point in the
+  middle of an outline's straight line) that it has nothing to do with: it once did so anywhere in
+  the body, and one of the two faces was lost with its tag.
 - Two faces made into one, as a union makes of faces in one plane, keep the smaller of their two
   tags. Which of them SMLib kept went by where they lay in memory, so the same union could end
   with either.

@@ -73,6 +73,7 @@ enum SmBooleanOperationType ;
 #define SM_AI_VERTEX_ID          120  // only for testing attribute propagation from Brep to PolyBrep.
 #define SM_AI_REUSE_UVCURVES_ID  122  // JLMCC per FS, modified for consistency
 #define SM_AI_TESSELLATING       124  // used as part of tessellator
+#define SM_AI_FILLET_KEEP_EDGE   125  // smlib-rs: marks an edge between two faces that met smoothly before a fillet
 #define SM_AI_REPLACE_COMPOSITES 126  // NonPersistent attribute used to replace CompositeFace tracking with Attribute tracking
                                       //   after a boolean every AObject with this attribute is a child of the AObject originally marked
                                       //   When tracking one AObject (a face) use SmAttribute, when tracking many faces use 
