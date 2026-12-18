@@ -114,6 +114,9 @@ NVIDIA's its SMLib is based on.
 - Chamfers and rounds that do not fit a corner end with an error in four cases where they crashed the
   process: a corner's edge, a rail or a rail's neighbouring face SMLib had not been able to work out,
   and a corner given up halfway. Found with random chamfers; 6000 of them no longer crash.
+- Two faces made into one, as a union makes of faces in one plane, keep the smaller of their two
+  tags. Which of them SMLib kept went by where they lay in memory, so the same union could end
+  with either.
 - `Face::set_tag` keeps all 64 bits of the tag on Windows and in WebAssembly; the upper 32 were lost
   there without an error.
 

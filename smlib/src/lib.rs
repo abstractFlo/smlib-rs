@@ -980,6 +980,7 @@ impl<'a> Face<'a> {
     }
 
     /// The origin tag the face carries: set by set_tag on it or on the face it was split, copied or merged from.
+    /// Of two faces made into one, as a union makes of faces in one plane, it is the smaller tag.
     pub fn tag(&self) -> Option<i64> {
         let mut tag = 0i64;
         (unsafe { ffi::cs_face_tag(self.raw, &mut tag) } == 1).then_some(tag)

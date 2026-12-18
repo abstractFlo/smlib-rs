@@ -583,8 +583,48 @@ void cs_face_user_ids(const CsFace* value, int64_t ids[2])
 // above SMLib's own attribute ids (below 10000), as SmAttribute.h asks of applications
 static const ULONG ORIGIN_TAG_ATTRIBUTE = 10101;
 
+namespace
+{
+
 // SMLib's attributes hold whole numbers as C longs, 32 bits on Windows and in WebAssembly: a tag is
 // kept as its lower and its upper half.
+SmTArray<long> halvesOf(int64_t tag)
+{
+    const uint64_t bits = static_cast<uint64_t>(tag);
+    SmTArray<long> halves;
+    halves.Add(static_cast<long>(static_cast<int32_t>(static_cast<uint32_t>(bits))));
+    halves.Add(static_cast<long>(static_cast<int32_t>(static_cast<uint32_t>(bits >> 32))));
+    return halves;
+}
+
+// Of two faces made into one, SMLib keeps the attributes of the face it happens to keep, which can go
+// by where they lie in memory: the merged face carries the smaller of the two tags instead.
+class OriginTag : public SmGenericAttribute
+{
+public:
+    explicit OriginTag(int64_t tag)
+        : SmGenericAttribute(ORIGIN_TAG_ATTRIBUTE, SM_AB_COPY, halvesOf(tag), SmTArray<double>(), SmTArray<char>()), m_tag(tag) {}
+    SmAttribute* MakeCopy(const SmContext& context) const override { return new (context) OriginTag(m_tag); }
+    void Merge(SmAObject* kept, SmAObject* removed, SmAObject* merged) override
+    {
+        SmGenericAttribute::Merge(kept, removed, merged);
+        for (SmAObject* of : {kept, removed})
+        {
+            OriginTag* other = of ? dynamic_cast<OriginTag*>(of->FindAttribute(ORIGIN_TAG_ATTRIBUTE)) : nullptr;
+            OriginTag* result = dynamic_cast<OriginTag*>(merged->FindAttribute(ORIGIN_TAG_ATTRIBUTE));
+            if (other && result && other->m_tag < result->m_tag)
+            {
+                result->m_tag = other->m_tag;
+                result->m_vLongElements = other->m_vLongElements;
+            }
+        }
+    }
+
+private:
+    int64_t m_tag;
+};
+
+}  // namespace
 
 int cs_face_tag(const CsFace* value, int64_t* tag)
 {
@@ -602,11 +642,7 @@ int cs_face_set_tag(const CsFace* value, int64_t tag)
     CS_TRY
     SmFace* face = asFace(value);
     if (SmAttribute* old = face->FindAttribute(ORIGIN_TAG_ATTRIBUTE)) face->RemoveAttribute(old);
-    const uint64_t bits = static_cast<uint64_t>(tag);
-    SmTArray<long> halves;
-    halves.Add(static_cast<long>(static_cast<int32_t>(static_cast<uint32_t>(bits))));
-    halves.Add(static_cast<long>(static_cast<int32_t>(static_cast<uint32_t>(bits >> 32))));
-    face->AddAttribute(new (*face->GetContext()) SmGenericAttribute(ORIGIN_TAG_ATTRIBUTE, SM_AB_COPY, halves, SmTArray<double>(), SmTArray<char>()));
+    face->AddAttribute(new (*face->GetContext()) OriginTag(tag));
     return 0;
     CS_CATCH("SmAObject::AddAttribute")
 }

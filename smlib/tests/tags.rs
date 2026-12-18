@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A face's tag keeps all its 64 bits on every target, through every operation that keeps the face.
+//! A face's tag keeps all its 64 bits on every target, through every operation that keeps the face, and
+//! of faces made into one the smaller tag stays.
 //! Where a C `long` has 32 bits (WebAssembly, Windows) the upper half was once lost without an error.
 
 use smlib::{boolean_difference, boolean_union, create_box, create_cylinder, thread, Brep, CrossSection};
@@ -87,4 +88,43 @@ fn kept_by_shell() {
     let body = tagged_box();
     let hollow = body.shell(-1.0, true, false, true, &[]).unwrap();
     assert_eq!(tags(&hollow), all_tags());
+}
+
+/// A plate, and a block beside it whose bottom lies partly under the plate's: the two bottoms become one
+/// face, and which one SMLib kept went by where they lay in memory.
+fn plate_and_block() -> [Brep; 2] {
+    thread::start();
+    let plate = create_box([0.0; 3], 30.0, 20.0, 12.0).unwrap();
+    let block = create_box([8.0, 16.0, 0.0], 6.0, 12.0, 8.0).unwrap();
+    for (body, first) in [(&plate, 10), (&block, 20)] {
+        for (face, tag) in body.faces().iter().zip(first..) {
+            face.set_tag(tag).unwrap();
+        }
+    }
+    [plate, block]
+}
+
+/// The tag of the one face the body stands on.
+fn bottom(body: &Brep) -> i64 {
+    let faces = body.faces();
+    let mut down = faces.iter().filter(|face| face.bounding_box(true).unwrap().1[2].abs() < 1e-6);
+    let tag = down.next().unwrap().tag().unwrap();
+    assert!(down.next().is_none());
+    tag
+}
+
+/// Made often, with the memory in between in ever different use.
+#[test]
+fn merged_faces_keep_the_smaller() {
+    let expected = bottom(&plate_and_block()[0]);
+    let mut kept: Vec<Vec<u8>> = Vec::new();
+    for round in 0..300usize {
+        kept.extend((0..7).map(|step| vec![1; 16 + (round * 7 + step) * 977 % 2000]));
+        if kept.len() > 400 {
+            kept.drain(..round % 300);
+        }
+        let [plate, block] = plate_and_block();
+        let (first, second) = if round % 2 == 0 { (plate, block) } else { (block, plate) };
+        assert_eq!(bottom(&boolean_union(first, second).unwrap()), expected, "round {round}");
+    }
 }
