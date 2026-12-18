@@ -320,6 +320,46 @@ fn chamfer_two_distances_round_a_rim_with_a_concave_round() {
     thread::bury();
 }
 
+/// Two chamfers that meet at an inner corner of the face they share end on a flat triangle there. It
+/// was made as a patch tangent to the chamfers, which bulged out to 1400 mm on a block of 30, in a
+/// body that still counted as a solid.
+#[test]
+fn chamfers_meeting_at_an_inner_corner() {
+    thread::start();
+    // an L-shaped block's two top edges of 20 mm at its inner corner
+    let block = create_box([0.0, 0.0, 0.0], 30.0, 30.0, 10.0).unwrap();
+    let corner = create_box([10.0, 10.0, -1.0], 21.0, 21.0, 12.0).unwrap();
+    let shape = boolean_difference(block, corner).unwrap();
+    let on_top = |low: [f64; 3], high: [f64; 3]| near(low[2], 10.0) && near(high[2], 10.0);
+    for (across, down) in [(0.01, 0.01), (1.0, 1.0), (2.0, 1.0), (1.0, 2.0)] {
+        let mut body = shape.copy().unwrap();
+        let edges = edges_where(&body, |low, high| on_top(low, high) && near(high[0], 10.0) != near(high[1], 10.0) && near(low[0].min(low[1]), 10.0));
+        assert_eq!(edges.len(), 2);
+        let top = body.faces().into_iter().find(|face| near(face.centroid(1e-8).unwrap()[2], 10.0)).unwrap().handle();
+        body.chamfer_two_distances(&edges, &[top; 2], &[across; 2], &[down; 2]).unwrap();
+        // a prism along each edge, and behind the triangle a pyramid on the inner corner
+        let taken = 2.0 * 20.0 * across * down / 2.0 + across * across * down / 6.0;
+        let volume = body.volume(1e-9).unwrap();
+        assert!((volume - (5000.0 - taken)).abs() < 1e-5, "{across} x {down}: {volume} against {}", 5000.0 - taken);
+        assert_eq!(body.face_count(), 11);
+        assert!(body.is_manifold_solid());
+    }
+    // the rim of a square pocket, inner corners only
+    let plate = create_box([0.0, 0.0, 0.0], 40.0, 40.0, 10.0).unwrap();
+    let pocket = create_box([10.0, 10.0, 5.0], 20.0, 20.0, 10.0).unwrap();
+    let mut body = boolean_difference(plate, pocket).unwrap();
+    let rim = edges_where(&body, |low, high| on_top(low, high) && low[0] > 5.0 && low[1] > 5.0 && high[0] < 35.0 && high[1] < 35.0);
+    assert_eq!(rim.len(), 4);
+    body.fillet_edges(&rim, 1.0, CrossSection::Linear, 1, 1.0).unwrap();
+    let exact = 16000.0 - 2000.0 - 80.0 / 2.0 - 4.0 / 6.0;
+    let volume = body.volume(1e-9).unwrap();
+    assert!((volume - exact).abs() < 1e-5, "pocket: {volume} against {exact}");
+    assert!(body.is_manifold_solid());
+    drop(body);
+    drop(shape);
+    thread::bury();
+}
+
 /// A cylinder with 48 grooves cut into its side that stop short of both ends, its 96 groove edges
 /// rounded: each round ends inside the side face, and each end's corner splits that face. A split
 /// classified every corner on the face against all of its trim curves, so 96 edges took 10 s.

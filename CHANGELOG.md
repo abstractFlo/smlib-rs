@@ -107,6 +107,10 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- Chamfers that meet at an inner corner of the face they share (the rim of a rectangular pocket, the
+  top of an L-shaped block) end on a flat triangle there. 0.1.19 filled the corner with a slightly
+  curved face; commits after it made a patch that bulged far out of the body, which still counted as
+  a solid.
 - `Face::set_tag` keeps all 64 bits of the tag on Windows and in WebAssembly; the upper 32 were lost
   there without an error.
 

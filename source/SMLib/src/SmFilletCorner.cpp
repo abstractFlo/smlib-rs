@@ -1398,6 +1398,10 @@ static int iDebugLevel = 0; // Note: Can't call DebugLevel() from a static metho
                                                                   pExec,
                                                                   dApproxTol3d,
                                                                   dTangencyTolRadians);
+                    // smlib-rs: between two chamfers that meet at an inner corner of their common face
+                    // lies a flat face. It is not tangent to them, so neither the surfaces fitted to
+                    // rounds nor the patch with the neighbors' tangents may fill it.
+                    pNewCorner->m_bChamfer = bIsChamferCorner;
                     break;
                 default:
                     MSG(_T("Corner Case Not Implemented"));
