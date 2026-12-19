@@ -6647,7 +6647,8 @@ NOTES: good for aggregating several pFace tessellations into one SmPolyBrep
   1. This may create degenerate polygons and the results
      will not be stitched together.  Use the stitching to remove degenerate
      polygons and glue edges together to make a solid.
-  2. bReverse: reverses polygons of faces whose Upward faceuses are NOT conected to the infinite region.
+  2. bReverse: reverses polygons of faces whose Upward faceuses are NOT in a void region (the infinite region or an
+               internal void), so polygons face away from the solid.
                This is a reasonbale behavior for displaying outer shells of manifold objects
                but may be too restrictive for displaying inner sides of outer shells, or inner shells.
                If this is a problem, ask SMS support to include a bReverse input argument giving
@@ -6672,13 +6673,7 @@ SmStatus SmTess::OutputToPolyBrep
   SmPolyBrep     * pFPB_PolyBrep = (pSC != NULL) ? pSC->mTS_pPolyBrep : NULL ;
   SmFaceuse      * pFU           = pFace->GetUpwardFaceuse();
   double           dTolerance    = pFace->GetBrep()->GetTolerance();
-  // The upward faceuse (on the side the surface normal points to) lies in the region its normal points into: the
-  // triangles follow the surface normal when that region is a void (the infinite region, or a cavity inside the
-  // part), and are wound the other way when it is the part's inside. Testing for the infinite region alone wound
-  // the faces of a cavity inside out once a reflection had swapped their faceuses. A region whose void flag is
-  // UNSURE counts as the inside, as every region but the infinite one did before.
-  const SmRegion * pFURegion     = pFU->GetShell()->GetRegion();
-  SmBoolean        bReverse      = (pFURegion == pFace->GetBrep()->GetInfiniteRegion() || pFURegion->IsVoid() == TRUE) ? FALSE : TRUE;
+  SmBoolean        bReverse      = ! pFU->GetShell()->GetRegion()->IsVoid(); // wind away from the solid side
 
   // increment and lock an unlocked mark
   SmNewMarkAndLock sMarkLock( pFace->GetContext(), SM_MT_ALLMARKS) ; // increment and lock any unlocked mark
@@ -7396,8 +7391,7 @@ SmStatus SmTess::OutputFacePolygons
   // locals
   SmSurface      * pSurf           = pFace->GetSurface();
   SmFaceuse      * pFU             = pFace->GetUpwardFaceuse();
-  const SmRegion * pFURegion       = pFU->GetShell()->GetRegion();
-  SmBoolean        bReverse        = (pFURegion == pFace->GetBrep()->GetInfiniteRegion() || pFURegion->IsVoid() == TRUE) ? FALSE : TRUE; // see SmTess::OutputToPolyBrep
+  SmBoolean        bReverse        = ! pFU->GetShell()->GetRegion()->IsVoid(); // wind away from the solid side
   ULONG            lIndexCnt       = 0 ;
   //SmExtent3d       sFaceBBox ;
   //pFace->CalculateBoundingBox(sFaceBBox) ;
@@ -7468,6 +7462,7 @@ SmStatus SmTess::OutputFacePolygons
     } // end iter PolyVertices assigning indexValues to WithEdgeuse PolyVertices
 
   // These quantities will be saved in the PolyVertex data arrays - should be a struct
+  const SmExtent2d sSurfDomain = pSurf->GetNaturalUVDomain();
   SmVertex  * pOrigVertex = NULL;
   SmPoint3d   sUV, sPnt;
   SmPoint2d   sUVPnt;
@@ -7517,7 +7512,7 @@ SmStatus SmTess::OutputFacePolygons
       // save PolyVertex Data in PolyVertex Data Arrays
       ULONG lIndexValue = pPolyVertex->GetIndexValue() ;
       sPoints3D    .SetAt(lIndexValue, sPnt  );       // from Brep Vertex (exterior edges) or from BrepSurfaceEval(sUVPnt) (interior edges)
-      sPointsUV    .SetAt(lIndexValue, sUVPnt);       // from face tessSrfCache PolyBrep Edge start value
+      sPointsUV    .SetAt(lIndexValue, sSurfDomain.ClampPoint2d(sUVPnt)); // clamp 1-ULP boundary overshoot into natural surface domain
       sNormals3D   .SetAt(lIndexValue, sNorm );       // from surface evaluation
       sBrepVertices.SetAt(lIndexValue, pOrigVertex ); // from Brep Vertex when available or NULL
 

@@ -61,6 +61,20 @@ fn volume_within_its_accuracy() {
     thread::bury();
 }
 
+/// A whole sphere's volume at 1e-8 and finer failed with an error until usd-brep 1.1.0.
+#[test]
+fn sphere_volume_at_fine_accuracies() {
+    thread::start();
+    let sphere = create_sphere([0.0, 0.0, 0.0], 10.0).unwrap();
+    let exact = 4000.0 / 3.0 * PI;
+    for accuracy in [1e-8, 1e-9] {
+        let volume = sphere.volume(accuracy).unwrap();
+        assert!(relative_error(volume, exact) < 3.0 * accuracy, "{volume} against {exact} at {accuracy}");
+    }
+    drop(sphere);
+    thread::bury();
+}
+
 /// Without an origin, the moments are about the centroid: shifted there from one integration, they
 /// are those of a second integration about the centroid, and the closed forms.
 #[test]

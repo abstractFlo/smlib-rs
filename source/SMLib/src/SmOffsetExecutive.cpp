@@ -571,7 +571,7 @@ SmBoolean bDrawFaces = FALSE;
 
 #ifdef SM_DEBUG_CODE
           // draw 
-           if(bDebugMe)
+           if(bDebugMe && sOffsetSurface)
             {
               ULONG di = 0;
 
@@ -3828,6 +3828,14 @@ static ULONG lDebugCount = 0 ;
   SmFace* sNewFacesData[32] ;  
   SmTArray<SmFace*> sNewFaces(32, (SmFace**)sNewFacesData) ;
 
+  // on an error before a face could take it, delete the offset surface and clear rSurface;
+  // released where MakeFaceWithCurves takes the surface over (it handles its own failures below)
+  struct SmUntakenSurfaceDelete
+  {
+    SmSurface ** m_ppSurface;
+    ~SmUntakenSurfaceDelete() { if (m_ppSurface && *m_ppSurface) { delete *m_ppSurface; *m_ppSurface = NULL; } }
+  } sCleanSurface = { &rSurface };
+
   // for every offset surface of pFU->GetSurface
       SmSurface          *pOffsetSurf = rSurface;
       const SmContext    *cpContext   = m_pOffsetBrep->GetContext();
@@ -3909,6 +3917,7 @@ static ULONG lDebugCount = 0 ;
           // for plane surfaces p3DCurves are already computed
           // for other surfaces p3DCurves is NULL forcing the call to compute the
           //     offset edges by projecting the UVTrimCurves through the offset surface
+          sCleanSurface.m_ppSurface = NULL;
           if(m_pOffsetBrep->MakeFaceWithCurves( m_pOffsetBrep->GetInfiniteRegion(),  // in : region to contain new topology objects
               sCurveLoops,                         // in : 1 entry per loop, value = loop edge count, 1st entry=outer loop
               p3DCurves,                           // in : opt ordered 3d trimming curves assigned to loops per sLoopEUCounts
@@ -4047,6 +4056,13 @@ static ULONG lDebugCount = 0 ;
               }
             } // end any delete face check
           } // end if MakeFaceWithCurves was successful
+          else if(pNewFace == NULL && pOffsetSurf->GetOwner() == NULL)
+          {
+            // no face took the surface
+            delete pOffsetSurf;
+            pOffsetSurf = NULL;
+            rSurface = NULL;
+          }
         } // end sFaceDomain is smaller than offset Face branch
 
       else  // Need to do a 2D boolean  
@@ -4179,18 +4195,22 @@ static ULONG lDebugCount = 0 ;
 
               // make the offset Face with Curves from intersected Brep
               SmFace *pOffFace = NULL;
-              SER(m_pOffsetBrep->MakeFaceWithCurves(m_pOffsetBrep->GetInfiniteRegion(), // in : region to contain new topology objects
-                                                    sCurveLoops,                        // in : 1 entry per loop, value = loop edge count, 1st entry=outer loop
-                                                    NULL,                               // in : opt ordered 3d trimming curves assigned to loops per sLoopEUCounts 
-                                                    &sUVCurves,                         // in : opt ordered 2d trimming curves assigned to loops per sLoopEUCounts 
-                                                    sCurveOrients,                      // in : associated orients for each trimming curve, SM_OT_SAME or SM_OT_OPPOSITE
-                                                    sLoopPoints,                        // in : Point positions to build SmVertex VertexLoops
-                                                    pOffsetSurf,                        // in : new face->Surface
-                                                    sOffsetDomain,                      // in : domain of Surface used by face
-                                                    pFU->GetOrientation(),              // in : Surface orient, oneof SM_OT_SAME or SM_OT_OPPOSITE
-                                                    pNewRegion,                         // out: New region if any. NULL when building trimmed surfaces, may be NotNULL for solids.
-                                                    pNewShell,                          // out: New shell if any.  Trimmed surfaces always create a new shell.
-                                                    pOffFace ));                         // out: the new face
+              sCleanSurface.m_ppSurface = NULL;
+              SmStatus eFaceStat = m_pOffsetBrep->MakeFaceWithCurves(m_pOffsetBrep->GetInfiniteRegion(), // in : region to contain new topology objects
+                                                                     sCurveLoops,                        // in : 1 entry per loop, value = loop edge count, 1st entry=outer loop
+                                                                     NULL,                               // in : opt ordered 3d trimming curves assigned to loops per sLoopEUCounts 
+                                                                     &sUVCurves,                         // in : opt ordered 2d trimming curves assigned to loops per sLoopEUCounts 
+                                                                     sCurveOrients,                      // in : associated orients for each trimming curve, SM_OT_SAME or SM_OT_OPPOSITE
+                                                                     sLoopPoints,                        // in : Point positions to build SmVertex VertexLoops
+                                                                     pOffsetSurf,                        // in : new face->Surface
+                                                                     sOffsetDomain,                      // in : domain of Surface used by face
+                                                                     pFU->GetOrientation(),              // in : Surface orient, oneof SM_OT_SAME or SM_OT_OPPOSITE
+                                                                     pNewRegion,                         // out: New region if any. NULL when building trimmed surfaces, may be NotNULL for solids.
+                                                                     pNewShell,                          // out: New shell if any.  Trimmed surfaces always create a new shell.
+                                                                     pOffFace );                         // out: the new face
+              if (eFaceStat != SM_SUCCESS && pOffFace == NULL && pOffsetSurf->GetOwner() == NULL)
+                { delete pOffsetSurf; pOffsetSurf = NULL; rSurface = NULL; } // no face took the surface
+              SER(eFaceStat);
               NER( pOffFace );
               sNewFaces.Add( pOffFace );
 
@@ -4211,7 +4231,6 @@ static ULONG lDebugCount = 0 ;
                 }
 #endif // SM_DEBUG_CODE
             }
-          
         } // end Need to do a 2D boolean branch
 
 #ifdef SM_DEBUG_CODE

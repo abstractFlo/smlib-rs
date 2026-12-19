@@ -104,6 +104,23 @@ NVIDIA's its SMLib is based on.
   the curve over the face. Measured on one machine (median of 4 alternating rounds of 21 runs,
   before → after), hollowed to a 2 mm wall: a cylinder 10.2 → 9.3 ms, a cone 15.8 → 13.5 ms, a
   plate with a boss 10.8 → 9.8 ms, a box with its upright edges rounded 26.4 → 25.4 ms.
+- SMLib and SM_API are those of NVIDIA usd-brep 2.0.0 (was 1.0.2). Their changes come from 1.1.0;
+  2.0.0 itself changes only the USD format, which is not part of these crates. With it:
+  - `Brep::volume` takes less time on curved bodies, and works on a whole sphere at an accuracy of
+    1e-8 and finer, where it failed with an error. Measured on one machine (median of 11 runs,
+    before → after): at 1e-9 a torus 2336 → 248 ms, a cylinder 10.0 → 3.8 ms, a box rounded on
+    every edge 270 → 168 ms, a plate with 45 holes 239 → 155 ms; at 1e-7 a sphere 183 → 39 ms.
+  - Tight boxes (`bounding_box(true)`) reach a turned sphere's full extent in every position: about
+    one in four hundred came out short, by up to 0.5 mm on a radius of 10. The fix made here in
+    0.1.11 gives way to NVIDIA's.
+  - Rounds along a chain of straight edges in one line fail with an error where they crashed, a
+    round's corner beside an edge whose curve is not a B-spline gets its face, and
+    `relationship_to` sees that bodies of several pieces, or one filling the other's cavity, meet.
+
+  Results can change: volumes move within about the accuracy asked for (at 1e-9 a torus was 2.4e-9
+  off); a partial cone or torus with an edge shorter than 1e-5, a torus with a radius that is not
+  positive and finite, and `sweep_along_planar_path` along a path in separate pieces are refused
+  with an error; `relationship_to` calls two coincident bodies intersecting, not touching.
 
 ### Fixed
 

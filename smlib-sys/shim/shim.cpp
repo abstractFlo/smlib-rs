@@ -519,8 +519,9 @@ int cs_face_closest_point(const CsFace* value, const double target[3], double cl
 {
     CS_TRY
     SmPoint3d result;
+    SmPoint2d uv;
     double gap = 0.0;
-    CS_CHECK("SmApiFaceClosestPoint", SmApiFaceClosestPoint(asFace(value), asPoint(target), result, gap));
+    CS_CHECK("SmApiFaceClosestPoint", SmApiFaceClosestPoint(asFace(value), asPoint(target), result, uv, gap));
     put(result, closest);
     *distance = gap;
     return 0;

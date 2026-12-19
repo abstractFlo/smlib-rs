@@ -1057,12 +1057,8 @@ SmStatus SmFilletSolver::CalcTorusFilletGeom
   if ( dSpanAng < SM_ANG_TOL_RAD )
     { dSpanAng += 2*SM_PI; }
 
-  dEndAng = SM_RAD2DEG( dSpanAng );
-  // dSpanAng is already the sweep from the start rail point (sVec) to the end one. dStartAng is the arc's start
-  // angle in its own circle frame (IsArc), which is no part of that sweep: subtracting it gave a span that depended on where
-  // the arc sits on its circle (0 only when the frame starts at the arc), so a round's mirror image (a different start angle)
-  // got a torus that missed the edge and was refused.
-  double dAngleSpan = dEndAng;
+  // dSpanAng is already measured from the start TsectPnt; do not subtract the arc's start angle.
+  double dAngleSpan = SM_RAD2DEG( dSpanAng );
 
   // Determine if we need to extend the span even when 'm_bExtendBefore' is FALSE
   // In some cases, fillet(torus) will go beyond the start or end of the edge

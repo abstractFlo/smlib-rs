@@ -98,3 +98,21 @@ fn a_turned_sphere_and_torus_reach_their_full_extent() {
         }
     }
 }
+
+/// About one turn in four hundred left a sphere's tight box short by up to half a millimetre on a
+/// radius of 10, until usd-brep 1.1.0: axes spread evenly over a sphere, each with its own angle.
+#[test]
+fn a_sphere_turned_any_way_reaches_its_full_extent() {
+    thread::start();
+    let turns = 1500;
+    for turn in 0..turns {
+        let up = 1.0 - (2.0 * turn as f64 + 1.0) / turns as f64;
+        let (sin, cos) = (turn as f64 * 2.399963229728653).sin_cos();
+        let around = (1.0 - up * up).sqrt();
+        let axis = [around * cos, around * sin, up];
+        let degrees = (turn as f64 * 137.50776405003785) % 360.0;
+        let mut sphere = create_sphere([0.0; 3], 10.0).unwrap();
+        sphere.rotate([0.0; 3], axis, degrees).unwrap();
+        assert_box(&format!("sphere turned {degrees} about {axis:?}"), &sphere, [-10.0; 3], [10.0; 3], 1e-6);
+    }
+}
