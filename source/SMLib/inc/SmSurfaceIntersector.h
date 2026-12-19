@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmSurfaceIntersector.h
@@ -279,6 +280,8 @@ protected:
   SmMemBlockMgr       m_vTSPntMgr;                   // manages blocks or SmTsectPnts to be used in m_vCurvePoints
   SmTsectPnt*         m_pStartPoint;                 // location to start curve Trace
   SmTsectPnt*         m_pEndPoint;                   // location to end curve Trace
+  SmTsectPnt*         m_pBoundaryStartPoint;         // smlib-rs: where a Trace from a surface boundary starts. It closes there
+                                                     //           when the curve only touches that boundary.
   SmTList<SmTsectPnt> m_vCurvePoints;                // xsect curve sample points - contains TsectPnts allocaed by m_vTSPntMgr
   SmTList<SmTsectPnt> m_vStartPoints;                // list of start points to start/stop curve traces
   SmTList<SmTsectPnt> m_vThroughPoints;              // list of points to include in curve trace

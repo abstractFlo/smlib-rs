@@ -572,7 +572,8 @@ SmSurfaceIntersector::SmSurfaceIntersector
    m_bDoBoundaryPointOnCurveTest(TRUE),
 // m_vTSPntMgr               - set below,
    m_pStartPoint                (NULL), 
-   m_pEndPoint                  (NULL)
+   m_pEndPoint                  (NULL),
+   m_pBoundaryStartPoint        (NULL)
 // m_vCurvePoints            - init by SmTList<SmTsectPnt> default constructor
 // m_vStartPoints            - init by SmTList<SmTsectPnt> default constructor
 // m_vThroughPoints          - init by SmTList<SmTsectPnt> default constructor
@@ -4257,6 +4258,67 @@ SmBoolean bDebugMe = FALSE;
 } // end sm_IsPointOnCurve
 
 /*******************************************************************//**
+PURPOSE: Added in smlib-rs. Test whether a trace has come back to the point
+            it started at, running the way it left.
+
+NOTES: sm_IsPointOnCurve() above is made for the start points a trace ends at
+   when it leaves the surface. Those point back into the curve, so a segment
+   that ends right on one counts only when their directions are opposed. A
+   curve that touches the boundary it starts at and stays inside comes back in
+   its own direction, and its trace often lands right on the start, because
+   steps are clipped to the boundary.
+***********************************************************************/
+static SmStatus sm_IsBackAtStart
+  (SmTsectPnt & rStartTSP,          // in : start of the trace
+   SmTsectPnt & rPrevTSP,           // in : start of the last segment
+   SmTsectPnt & rNextTSP,           // in : end   of the last segment
+   double       d3DTol,             // in : how near its ends count as at the start
+   SmBoolean  & rbBack)             // out: TRUE = the segment passes the start
+{
+  rbBack = FALSE;
+
+  // Where the surfaces are tangent, several curves can leave from one point.
+  if ( rStartTSP.m_ePointType != SM_IP_CROSSING )
+    { return SM_SUCCESS; }
+
+  // A segment is hardly longer than its chord: the start has to be near both ends.
+  double dChord = rPrevTSP.CrvPos().DistanceBetween( rNextTSP.CrvPos() );
+  double dReach = 1.5 * dChord + d3DTol;
+  if (   !rStartTSP.CrvPos().CloserThan( dReach, rPrevTSP.CrvPos() )
+      || !rStartTSP.CrvPos().CloserThan( dReach, rNextTSP.CrvPos() ) )
+    { return SM_SUCCESS; }
+
+  // The same for both surfaces: the other side of a seam is another place.
+  for ( ULONG lSrf=0; lSrf<2; lSrf++ )
+    {
+      double dUVReach = 2.0 * rPrevTSP.UVPos(lSrf).DistanceBetween( rNextTSP.UVPos(lSrf) ) + SM_EFF_ZERO_SQRT;
+      if ( rStartTSP.UVPos(lSrf).DistanceBetween( rNextTSP.UVPos(lSrf) ) > dUVReach )
+        { return SM_SUCCESS; }
+    }
+
+  // The point of the segment nearest to the start.
+  double dDeltaT = rNextTSP.m_dCurveParameter - rPrevTSP.m_dCurveParameter;
+  SmHermiteCurve sHerm( rPrevTSP.CrvPos(), rPrevTSP.CrvDeriv()*dDeltaT,
+                        rNextTSP.CrvPos(), rNextTSP.CrvDeriv()*dDeltaT, 3 );
+  sHerm.SetContext( NULL );
+  SmExtent1d sDomain = sHerm.GetNaturalInterval();
+  SmSolution sSol;
+  SmBoolean  bSuccess;
+  SER( sHerm.LocalPointSolve( sDomain, SM_SO_MINIMIZE, rStartTSP.CrvPos(),
+                              NULL, NULL, NULL, sDomain.Evaluate(0.5), bSuccess, sSol ));
+
+  // Between its ends the segment strays from the curve by some tolerances, always little for its length.
+  if ( !bSuccess || sSol.m_vStart.m_dSolutionValue > smos_Max( d3DTol, dChord / 100.0 ) )
+    { return SM_SUCCESS; }
+
+  SmVector3d sPV[2];
+  SER( sHerm.Evaluate( sSol.m_vStart[0], 1, FALSE, sPV ));
+  rbBack = rStartTSP.CrvDeriv().Dot( sPV[1] ) > 0.0;
+  return SM_SUCCESS;
+
+} // end sm_IsBackAtStart
+
+/*******************************************************************//**
 PURPOSE: Trim a TraceCurve xsect curve segment down to a specified
             trim point.
             
@@ -4576,6 +4638,26 @@ SmBoolean bDebugMe = FALSE;
             }
         }
     } // end m_pStartPoint existence check
+
+  // smlib-rs: a curve that touches the boundary it started at and stays inside closes there.
+  // Without this check the trace goes round and round until it has too many points.
+  if (m_pBoundaryStartPoint)
+    {
+      SmTsectPnt *pPrev1 = m_vCurvePoints.GetLastNode();
+      if (   pPrev1 != m_pBoundaryStartPoint
+          && m_vCurvePoints.GetPrevNode(pPrev1) != m_pBoundaryStartPoint)
+        {
+          SmBoolean bBackAtStart;
+          SER(sm_IsBackAtStart(*m_pBoundaryStartPoint, *pPrev1, rNextTSP, m_dThisApproxTol3d, bBackAtStart));
+          if (bBackAtStart)
+            {
+              SER(sm_UpdateTsectPoint(pPrev1, rNextTSP, m_pBoundaryStartPoint, *this));
+              m_bCurveIsClosed = TRUE;
+              rbDone           = TRUE;
+              return SM_SUCCESS;
+            }
+        }
+    }
 
   // If we are given an ending point - check it
   if (m_pEndPoint) 
@@ -6549,7 +6631,25 @@ SmBoolean bDebugMe = FALSE ;
 // of some sort.
 //cbi.
       double dInputTraceDirection = m_dCurveTraceDirection ;
-      if (TraceCurve(*pStartTSP, s3DCurves) == SM_SUCCESS) 
+      m_pBoundaryStartPoint = pStartTSP;
+      SmStatus eTrace = TraceCurve(*pStartTSP, s3DCurves);
+      m_pBoundaryStartPoint = NULL;
+
+      // smlib-rs: a curve that closed does not end at the boundary, it is an interior curve that touches it.
+      // Where the start is only within tolerance of both surfaces the curve does not even touch: leave it to
+      // FindInteriorCurves(), which starts elsewhere, so that its ends keep clear of the boundary. The same goes for
+      // a cut so shallow that FindInteriorCurves() would skip it. The start is no through point either.
+      if (   eTrace == SM_SUCCESS
+          && m_bCurveIsClosed
+          && m_vCurvePoints.GetFirstNode() != m_vCurvePoints.GetLastNode()
+          && (   pTmpTSP->SrfPos(0).DistanceBetween(pTmpTSP->SrfPos(1)) > SM_EFF_ZERO
+              || pTmpTSP->m_dTangentPlaneAngleRad < SM_DEG2RAD(2.0)))
+        {
+          m_vCurvePoints.Init();
+          continue;
+        }
+
+      if (eTrace == SM_SUCCESS) 
         {
           // special case - StartPoint's UVTangent is tangent to the Surface domain boundary,
           //    trace the curve in both directions to get complete intersection curve.

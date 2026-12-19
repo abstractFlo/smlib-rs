@@ -108,3 +108,36 @@ fn union_of_solids_apart() {
     assert!((volume(&touching) - 2000.0).abs() < 1e-6 * 2000.0, "touching volume {}", volume(&touching));
     thread::bury();
 }
+
+/// A block with a round recess in its front, cut by a rod of radius 2 along x from `from` to `to`.
+/// The wall of the recess is at y 3 at x 7 and at x 13, where the rod's side is at y 3 as well when
+/// `aside` is 0: a rod that ends there touches the wall in one point of its rim.
+fn recess_cut_by_a_rod(from: f64, to: f64, aside: f64) -> Brep {
+    let block = create_box([0.0; 3], 20.0, 15.0, 10.0).unwrap();
+    let recess = create_cylinder([10.0, -1.0, 2.0], 5.0, 14.0).unwrap();
+    let mut rod = create_cylinder([0.0; 3], 2.0, to - from).unwrap();
+    rod.transform([from, 5.0 + aside, 5.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
+    boolean_difference(boolean_difference(block, recess).unwrap(), rod).unwrap()
+}
+
+/// The curve in which the rod's side meets the wall closes and touches the rod's rim in one point.
+/// Tracing it from there, SMLib did not notice that it was back and went on for 5000 points: the
+/// body came out 63 too large with the rod on to x 16, and from x 7 to x 13 (touching at both
+/// ends) SMLib crashed. With the rod a hair aside, the start lies a hair beside the curve.
+#[test]
+fn rod_ending_where_it_touches_a_round_wall() {
+    thread::start();
+    for aside in [0.0, 1e-9, 1e-6] {
+        for (from, to) in [(7.0, 16.0), (7.0, 13.0), (4.0, 13.0)] {
+            let cut = recess_cut_by_a_rod(from, to, aside);
+            assert!(cut.is_manifold_solid(), "{from}..{to}, {aside} aside");
+            // shorter and longer by a hair, the rod touches nothing and the result was always right
+            let hair = 1e-3;
+            let shorter = volume(&recess_cut_by_a_rod(from + hair, to - hair, aside));
+            let longer = volume(&recess_cut_by_a_rod(from - hair, to + hair, aside));
+            let (got, expected) = (volume(&cut), (shorter + longer) / 2.0);
+            assert!((got - expected).abs() < 1e-3, "{from}..{to}, {aside} aside: volume {got}, expected {expected}");
+        }
+    }
+    thread::bury();
+}

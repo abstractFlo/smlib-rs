@@ -150,6 +150,13 @@ NVIDIA's its SMLib is based on.
 - Two faces made into one, as a union makes of faces in one plane, keep the smaller of their two
   tags. Which of them SMLib kept went by where they lay in memory, so the same union could end
   with either.
+- A cut whose end touches a round wall in one point (a slot along a block that ends exactly where its
+  round side meets the wall of a round recess) comes out right. It used to leave a wrong body without
+  an error, to fail, or, touching at both ends, to crash the process: SMLib traced the closed curve of
+  the opening from the touching point, missed that it was back there, and went round and round. Of
+  1981 random cuts that touch exactly, 872 came out right before and all do now. Where the tool pokes
+  past the touching point by a hair, some still fail or come out wrong, as before: at 1e-9 one in
+  seven, at 1e-8 and 1e-6 one to three in a hundred.
 - `Face::set_tag` keeps all 64 bits of the tag on Windows and in WebAssembly; the upper 32 were lost
   there without an error.
 
