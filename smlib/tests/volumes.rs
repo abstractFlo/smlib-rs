@@ -75,6 +75,27 @@ fn sphere_volume_at_fine_accuracies() {
     thread::bury();
 }
 
+/// The two sides of a thin wall cancel in the volume. usd-brep 1.1.0 keeps each face's share to the
+/// accuracy and not their sum: at 1e-7 these bodies were 3.4e-6, 2.1e-5 and 8.1e-7 off.
+#[test]
+fn thin_walls_keep_the_accuracy() {
+    thread::start();
+    let ball = boolean_difference(create_sphere([0.0; 3], 50.0).unwrap(), create_sphere([0.0; 3], 49.0).unwrap()).unwrap();
+    let tube = boolean_difference(create_cylinder([0.0; 3], 50.0, 100.0).unwrap(), create_cylinder([0.0, 0.0, -1.0], 49.9, 102.0).unwrap()).unwrap();
+    let ring = boolean_difference(create_torus([0.0; 3], 40.0, 10.0).unwrap(), create_torus([0.0; 3], 40.0, 9.9).unwrap()).unwrap();
+    let cases = [
+        (ball, 4.0 / 3.0 * PI * (50.0f64.powi(3) - 49.0f64.powi(3))),
+        (tube, PI * 100.0 * (50.0f64.powi(2) - 49.9f64.powi(2))),
+        (ring, 2.0 * PI * PI * 40.0 * (10.0f64.powi(2) - 9.9f64.powi(2))),
+    ];
+    for (mut body, exact) in cases {
+        body.rotate([0.0; 3], [1.0, 1.0, 0.3], 33.0).unwrap();
+        let volume = body.volume(1e-7).unwrap();
+        assert!(relative_error(volume, exact) < 3e-7, "{volume} against {exact}, {:e} off", relative_error(volume, exact));
+    }
+    thread::bury();
+}
+
 /// Without an origin, the moments are about the centroid: shifted there from one integration, they
 /// are those of a second integration about the centroid, and the closed forms.
 #[test]

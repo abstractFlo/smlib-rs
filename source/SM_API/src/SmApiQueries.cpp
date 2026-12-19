@@ -1002,12 +1002,13 @@ static SmApiStatus sm_BrepComputePropertiesAbout
     double &                       rdVolume,
     double &                       rdMass,
     SmTArray<SmVector3d> &         rMoments,
-    ULONG                          lPropertyFlags = SM_PPF_ALL
+    ULONG                          lPropertyFlags = SM_PPF_ALL,
+    double *                       pOptSquaredVolumes = NULL
 )
 {
     rMoments.SetSize(8);
     return pBrep->ComputePreciseProperties( dRelativeAccuracy, crOrigin, crBehavior,
-                                            rdArea, rdVolume, rdMass, rMoments, lPropertyFlags );
+                                            rdArea, rdVolume, rdMass, rMoments, lPropertyFlags, pOptSquaredVolumes );
 }
 
 /*******************************************************************//**
@@ -1018,7 +1019,8 @@ USAGE NOTES --- Accuracy values tighter than
     1e-8 are not recommended because roundoff can prevent convergence.
     Non-finite values are rejected.  The Brep should be a closed manifold
     solid. Integration uses the bounding-box midpoint and the mass-properties
-    core, integrating the volume only.
+    core, integrating the volume only, a second time and finer where the
+    faces' shares cancel (smlib-rs).
 ***********************************************************************/
 SmApiStatus SmApiBrepComputeVolume
 (
@@ -1037,11 +1039,26 @@ SmApiStatus SmApiBrepComputeVolume
     SER( pBrep->CalculateBoundingBox(sBBox) );
 
     SmMassPropertyBehavior sBehavior;
-    double dArea = 0.0, dMass = 0.0;
+    double dArea = 0.0, dMass = 0.0, dSquaredShares = 0.0;
     SmTArray<SmVector3d> sMoments;
     SER( sm_BrepComputePropertiesAbout( pBrep, dRelativeAccuracy, sBehavior,
                                         sBBox.GetMid(),
-                                        dArea, rdVolume, dMass, sMoments, SM_PPF_VOLUME ) );
+                                        dArea, rdVolume, dMass, sMoments, SM_PPF_VOLUME, &dSquaredShares ) );
+
+    // smlib-rs: each face's share is integrated to the accuracy asked for, not their sum. Where the
+    // shares cancel, as on the two sides of a thin wall, the sum's error is larger by about the
+    // ratio of the shares' size to the volume: they are integrated again, finer by that ratio.
+    const double dFinestAccuracy = 1.0e-10; // below it roundoff keeps the integrator from converging
+    const double dSize = sqrt( dSquaredShares );
+    if( dSize > fabs( rdVolume ) && dRelativeAccuracy > dFinestAccuracy )
+    {
+        const double dFiner = smos_Max( dRelativeAccuracy * fabs( rdVolume ) / dSize, dFinestAccuracy );
+        double dFinerVolume = 0.0;
+        // where the finer integration does not converge, the first volume stays
+        if( sm_BrepComputePropertiesAbout( pBrep, dFiner, sBehavior, sBBox.GetMid(),
+                                           dArea, dFinerVolume, dMass, sMoments, SM_PPF_VOLUME ) == SM_SUCCESS )
+            { rdVolume = dFinerVolume; }
+    }
 
     return SM_SUCCESS;
 

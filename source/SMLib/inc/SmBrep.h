@@ -346,7 +346,8 @@ public:
                                     double                       & rdVolume,   // out: 
                                     double                       & rdMass,     // out: Must specify density with crBehavior above 
                                     SmTArray<SmVector3d>         & rMoments,   // out: [0] Ix, Iy, Iz    - Area static (first) moments:       integral of (x, y, z) dA 
-                                    ULONG lPropertyFlags = 0x3f)               // in : SmPrecisePropertyFlags for the face integrals (default SM_PPF_ALL)
+                                    ULONG lPropertyFlags = 0x3f,               // in : SmPrecisePropertyFlags for the face integrals (default SM_PPF_ALL)
+                                    double * pOptSquaredVolumes = NULL)        // out: the sum of the squares of the faces' shares of the volume
                                    const ;                                     //    : [1] Ixx, Iyy, Izz - Area second moments about the planes:  integral of (x^2, y^2, z^2) dA 
                                                                                //    : [2] Iyz, Izx, Ixy - Area products of inertia:              integral of (yz, zx, xy) dA 
                                                                                //    : [3] Ixx, Iyy, Izz - Area moments of inertia about the axes: integral of (y^2+z^2, x^2+z^2, x^2+y^2) dA 

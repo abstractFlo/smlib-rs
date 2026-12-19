@@ -110,6 +110,12 @@ NVIDIA's its SMLib is based on.
     1e-8 and finer, where it failed with an error. Measured on one machine (median of 11 runs,
     before → after): at 1e-9 a torus 2336 → 248 ms, a cylinder 10.0 → 3.8 ms, a box rounded on
     every edge 270 → 168 ms, a plate with 45 holes 239 → 155 ms; at 1e-7 a sphere 183 → 39 ms.
+    NVIDIA's version keeps each face's share of the volume to the accuracy and not their sum, which
+    put thin-walled bodies off (a hollow sphere of radius 50 with a 1 mm wall by 3.4e-6 at 1e-7);
+    here it integrates a second time, finer, where the shares cancel, so the volume of such a body
+    takes longer than before: at 1e-7 that sphere 293 → 329 ms and is 1.2e-7 off (6.8e-8 before), a
+    tube with a 0.1 mm wall 11 → 16 ms and 1.1e-8 off (3.4e-7 before), a hollow ribbed vase 2.2 →
+    3.1 s, at 1e-9 10.8 → 15.0 s.
   - Tight boxes (`bounding_box(true)`) reach a turned sphere's full extent in every position: about
     one in four hundred came out short, by up to 0.5 mm on a radius of 10. The fix made here in
     0.1.11 gives way to NVIDIA's.
@@ -117,10 +123,11 @@ NVIDIA's its SMLib is based on.
     round's corner beside an edge whose curve is not a B-spline gets its face, and
     `relationship_to` sees that bodies of several pieces, or one filling the other's cavity, meet.
 
-  Results can change: volumes move within about the accuracy asked for (at 1e-9 a torus was 2.4e-9
-  off); a partial cone or torus with an edge shorter than 1e-5, a torus with a radius that is not
-  positive and finite, and `sweep_along_planar_path` along a path in separate pieces are refused
-  with an error; `relationship_to` calls two coincident bodies intersecting, not touching.
+  Results can change: volumes move by about the accuracy asked for, and by more at 1e-9 (a torus
+  was 2.4e-9 off, a hollow sphere with a 1 mm wall 4.1e-9); a partial cone or torus with an edge
+  shorter than 1e-5, a torus with a radius that is not positive and finite, and
+  `sweep_along_planar_path` along a path in separate pieces are refused with an error;
+  `relationship_to` calls two coincident bodies intersecting, not touching.
 
 ### Fixed
 

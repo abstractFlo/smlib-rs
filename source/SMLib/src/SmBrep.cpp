@@ -1647,11 +1647,13 @@ SmStatus SmBrep::ComputePreciseProperties
                                              //      [7] Ixx, Iyy, Izz - Mass moments of inertia about axes: integral of (y^2+z^2, x^2+z^2, x^2+y^2) dm
                                              //      ([4..7] are density-weighted (dm) here; the Face / Region layers return geometric dV integrals)
   ,ULONG lPropertyFlags                      // in : SmPrecisePropertyFlags for the face integrals
+  ,double * pOptSquaredVolumes               // out: the sum of the squares of the faces' shares of the volume (smlib-rs)
 ) const                                         
 {
     rdArea = 0.0;
     rdVolume = 0.0;
     rdMass = 0.0;
+    if (pOptSquaredVolumes) { *pOptSquaredVolumes = 0.0; }
 
     SmTArray<SmVector3d> sDeltaMoments;
     sDeltaMoments.SetSize(8);
@@ -1739,6 +1741,7 @@ SmStatus SmBrep::ComputePreciseProperties
 
                 // Now figure out how to use this faceuses data in the total computation
                 rdVolume += dDeltaVolume;
+                if (pOptSquaredVolumes) { *pOptSquaredVolumes += dDeltaVolume * dDeltaVolume; }
                 rdArea += dDeltaArea;
                 rdMass += dDeltaVolume * sMassVector.x; // mass = Volume times density
                 for (ULONG kk=0; kk<rMoments.GetSize(); kk++) {
@@ -1758,6 +1761,7 @@ SmStatus SmBrep::ComputePreciseProperties
                     dRelativeAccuracy,crOriginOfComputation,dEstimatedArea,dFaceThickness,
                     dDeltaArea,dDeltaVolume,sDeltaMoments,lPropertyFlags));
                 rdVolume += dDeltaVolume;
+                if (pOptSquaredVolumes) { *pOptSquaredVolumes += dDeltaVolume * dDeltaVolume; }
                 rdArea += dDeltaArea;
                 rdMass += dDeltaVolume * sMassVector.x; // mass = volume times density
                 for (ULONG kk=0; kk<8; kk++) {
