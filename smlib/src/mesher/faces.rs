@@ -245,8 +245,9 @@ fn finish(mut face_mesh: FaceMesh, steps: [Option<f64>; 2], low: [f64; 2], high:
     seed(&mut face_mesh, &shape, steps, low, high, limits, points)?;
     face_mesh.triangulate()?;
     refine(&mut face_mesh, &shape, limits, points)?;
-    let inside = inside_triangles(&face_mesh.cdt);
-    unfolded(&face_mesh, &inside, &shape, points)?;
+    let mut inside = inside_triangles(&face_mesh.cdt);
+    leave_out_flaps_at_poles(&face_mesh, &mut inside);
+    unfolded(&face_mesh, &inside, &shape, limits, points)?;
     write_out(&face_mesh, &inside, sense, face_id, mesh);
     Some(())
 }
@@ -420,8 +421,53 @@ fn inside_triangles(cdt: &Cdt) -> Vec<bool> {
     state.into_iter().map(|inside| inside.unwrap_or(false)).collect()
 }
 
-/// Below this share of the chord a triangle's tilt is no longer checked.
-const SMALLEST_TILTING: f64 = 1e-3;
+/// Takes out of `inside` what lies between two sides from one point to a pole. The pole is a line of
+/// points in the parameters and one point in space, so both sides are the same there, and triangles
+/// between them, where a third point comes nearer to the pole, would stand off the mesh as a flap
+/// that closes on itself. Each side keeps to the chord, so nothing of the surface is lost.
+fn leave_out_flaps_at_poles(face_mesh: &FaceMesh, inside: &mut [bool]) {
+    let v_of = |local: usize| face_mesh.parameters[local][1];
+    let mut poles: HashMap<u32, f64> = HashMap::new();
+    for local in (0..face_mesh.along.len()).filter(|&local| face_mesh.chart.is_pole(v_of(local))) {
+        poles.insert(face_mesh.globals[local], v_of(local));
+    }
+    if poles.is_empty() {
+        return;
+    }
+    let triangles: Vec<(usize, [usize; 3])> = face_mesh.cdt.inner_faces().map(|triangle| (triangle.fix().index(), triangle.vertices().map(|vertex| vertex.data().local))).collect();
+    // from a point and a pole to where the pole lies at the sides between them, the furthest apart
+    let mut sides: HashMap<(usize, u32), [f64; 2]> = HashMap::new();
+    for (_, corners) in &triangles {
+        for (from, to) in [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)].map(|(from, to)| (corners[from], corners[to])) {
+            let pole = face_mesh.globals[to];
+            if face_mesh.globals[from] != pole && poles.contains_key(&pole) {
+                let u = face_mesh.parameters[to][0];
+                let reach = sides.entry((from, pole)).or_insert([u, u]);
+                *reach = [reach[0].min(u), reach[1].max(u)];
+            }
+        }
+    }
+    let flaps = sides.iter().filter(|(_, reach)| reach[0] < reach[1]).map(|(&(from, pole), reach)| {
+        let v = poles[&pole];
+        [face_mesh.parameters[from], [reach[0], v], [reach[1], v]]
+    });
+    let flaps: Vec<[[f64; 2]; 3]> = flaps.collect();
+    for (index, corners) in triangles {
+        let corners = corners.map(|local| face_mesh.parameters[local]);
+        let centre = [0, 1].map(|axis| (corners[0][axis] + corners[1][axis] + corners[2][axis]) / 3.0);
+        inside[index] = inside[index] && !flaps.iter().any(|flap| lies_in(centre, flap));
+    }
+}
+
+/// Whether a point lies in a triangle of the parameters, whichever way its corners go round.
+fn lies_in(point: [f64; 2], corners: &[[f64; 2]; 3]) -> bool {
+    let turns = [0, 1, 2].map(|side| {
+        let (from, to) = (corners[side], corners[(side + 1) % 3]);
+        (to[0] - from[0]) * (point[1] - from[1]) - (to[1] - from[1]) * (point[0] - from[0])
+    });
+    turns.iter().all(|&turn| turn > 0.0) || turns.iter().all(|&turn| turn < 0.0)
+}
+
 /// Twice a triangle's area over its longest side squared below which it counts as a line (its
 /// smallest angle under about half a degree): its normal says little, its chord bounds it.
 const FLATTEST_TILTING: f64 = 1e-2;
@@ -492,7 +538,7 @@ fn split_point(shape: &Chart, limits: &Limits, triangle: &Triangle) -> Option<[f
     // tilts away from the surface; a triangle far below the chord or nearly a line has no normal
     // worth the name, only rounding
     let (longest_side, middle, on_boundary) = longest?;
-    if longest_side < (SMALLEST_TILTING * limits.chord).powi(2) || flat_in_parameters(corners) {
+    if longest_side < (limits.shortest_bent).powi(2) || flat_in_parameters(corners) {
         return None;
     }
     let across = analytic::cross(analytic::subtract(spots[1], spots[0]), analytic::subtract(spots[2], spots[0]));
@@ -537,7 +583,7 @@ type Cdt = ConstrainedDelaunayTriangulation<Site, SideMemo>;
 
 /// A hasher for small indices: multiply and rotate, no defence against chosen keys needed here.
 #[derive(Default)]
-struct IndexHasher(u64);
+pub(super) struct IndexHasher(u64);
 
 impl Hasher for IndexHasher {
     fn finish(&self) -> u64 {
@@ -558,7 +604,7 @@ impl Hasher for IndexHasher {
 
 /// Whether a new point lies within a small share of the chord of a triangle's corner.
 fn lands_on_a_corner(point: Point, spots: [Point; 3], limits: &Limits) -> bool {
-    let near = (SMALLEST_TILTING * limits.chord).powi(2);
+    let near = (limits.shortest_bent).powi(2);
     spots.iter().any(|&spot| {
         let apart = analytic::subtract(point, spot);
         dot(apart, apart) < near
@@ -591,7 +637,7 @@ fn refine(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, points: &mut
             let sides = triangle.adjacent_edges();
             let constrained = sides.map(|side| side.as_undirected().data().is_constraint_edge());
             let normals = locals.map(|local| face_mesh.normals[local]);
-            let split = if folded(shape, spots, normals) {
+            let split = if folded(shape, limits, spots, normals) {
                 // a triangle across a tight bend may lie turned over only for being coarse, and
                 // comes right when split; one too small to split lies folded on the surface itself
                 let Some(at) = fold_split(corners, spots, constrained, limits) else {
@@ -655,7 +701,7 @@ fn fold_split(corners: [[f64; 2]; 3], spots: [Point; 3], constrained: [bool; 3],
             (dot(along, along), side)
         })
         .fold((0.0, 0), |longest, candidate| if candidate.0 > longest.0 { candidate } else { longest });
-    if span < (SMALLEST_TILTING * limits.chord).powi(2) {
+    if span < (limits.shortest_bent).powi(2) {
         return None;
     }
     if constrained[side] {
@@ -667,19 +713,20 @@ fn fold_split(corners: [[f64; 2]; 3], spots: [Point; 3], constrained: [bool; 3],
 
 /// Whether a triangle's corners go round the other way in space than in the parameters, where the
 /// chart's normals follow its parameters.
-fn folded(shape: &Chart, spots: [Point; 3], normals: [Vector; 3]) -> bool {
+fn folded(shape: &Chart, limits: &Limits, spots: [Point; 3], normals: [Vector; 3]) -> bool {
     if !shape.normal_follows_parameters() {
         return false;
     }
     let across = analytic::cross(analytic::subtract(spots[1], spots[0]), analytic::subtract(spots[2], spots[0]));
-    // a triangle that is nearly a line in space has no side worth the name, only rounding
+    // a triangle that is nearly a line in space has no side worth the name, only rounding: too
+    // narrow for its length, or lower than the mesh tells points apart
     let longest = (0..3)
         .map(|side| {
             let along = analytic::subtract(spots[(side + 1) % 3], spots[side]);
             dot(along, along)
         })
         .fold(0.0, f64::max);
-    if dot(across, across) < (FLATTEST_TILTING * longest).powi(2) {
+    if dot(across, across) < (FLATTEST_TILTING * longest).powi(2) || dot(across, across) < limits.shortest_bent.powi(2) * longest {
         return false;
     }
     let toward = [0, 1, 2].map(|axis| normals[0][axis] + normals[1][axis] + normals[2][axis]);
@@ -688,7 +735,7 @@ fn folded(shape: &Chart, spots: [Point; 3], normals: [Vector; 3]) -> bool {
 
 /// None where a triangle lies folded over on the surface, its corners going round the other way
 /// in space than in the parameters: such a mesh is not handed out.
-fn unfolded(face_mesh: &FaceMesh, inside: &[bool], shape: &Chart, points: &[Point]) -> Option<()> {
+fn unfolded(face_mesh: &FaceMesh, inside: &[bool], shape: &Chart, limits: &Limits, points: &[Point]) -> Option<()> {
     if !shape.normal_follows_parameters() {
         return Some(());
     }
@@ -698,7 +745,7 @@ fn unfolded(face_mesh: &FaceMesh, inside: &[bool], shape: &Chart, points: &[Poin
         if globals[0] == globals[1] || globals[1] == globals[2] || globals[0] == globals[2] {
             continue;
         }
-        if folded(shape, globals.map(|global| points[global as usize]), locals.map(|local| face_mesh.normals[local])) {
+        if folded(shape, limits, globals.map(|global| points[global as usize]), locals.map(|local| face_mesh.normals[local])) {
             return trace("a free-form face's mesh folds over");
         }
     }

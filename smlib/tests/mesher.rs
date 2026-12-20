@@ -102,12 +102,20 @@ fn lofted() -> Brep {
 /// Closed, wound outward, each triangle within the chord of the body (at its centre), each face's
 /// area and the volume within `relative`.
 fn assert_faithful(name: &str, body: &Brep, chord: f64, angle_deg: f64, relative: f64) {
+    assert_faithful_but_for_slivers(name, body, chord, angle_deg, relative, 0.0);
+}
+
+/// As `assert_faithful`, but a triangle lower than `lowest` may be wound against its normals: across
+/// a cusp they point to opposite sides, and what is left of the triangle to neither.
+fn assert_faithful_but_for_slivers(name: &str, body: &Brep, chord: f64, angle_deg: f64, relative: f64, lowest: f64) {
     let mesh = body.tessellate_by_mesher(&quality(chord, angle_deg)).unwrap_or_else(|| panic!("{name}: the mesher left it to SMLib at {chord} mm, {angle_deg}°"));
     let (points, normals, stream, face_ids) = (mesh.points(), mesh.normals(), mesh.stream(), mesh.face_ids());
     let point = |index: i32| {
         let at = 3 * index as usize;
         [points[at] as f64, points[at + 1] as f64, points[at + 2] as f64]
     };
+    // by its place: a file of triangles tells two points at the same one not apart
+    let place = |index: i32| [0, 1, 2].map(|axis| points[3 * index as usize + axis].to_bits());
     let faces = body.faces();
     let mut areas = vec![0.0; faces.len()];
     let mut uses = std::collections::HashMap::new();
@@ -115,7 +123,7 @@ fn assert_faithful(name: &str, body: &Brep, chord: f64, angle_deg: f64, relative
     for (triangle, corners) in stream.chunks(4).enumerate() {
         assert_eq!(corners[0], 3, "{name}: a polygon that is no triangle");
         let [a, b, c] = [point(corners[1]), point(corners[2]), point(corners[3])];
-        for (from, to) in [(corners[1], corners[2]), (corners[2], corners[3]), (corners[3], corners[1])] {
+        for (from, to) in [(corners[1], corners[2]), (corners[2], corners[3]), (corners[3], corners[1])].map(|(from, to)| (place(from), place(to))) {
             *uses.entry((from.min(to), from.max(to))).or_insert(0) += 1;
         }
         let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
@@ -123,7 +131,9 @@ fn assert_faithful(name: &str, body: &Brep, chord: f64, angle_deg: f64, relative
         areas[face_ids[triangle] as usize] += 0.5 * (wound[0] * wound[0] + wound[1] * wound[1] + wound[2] * wound[2]).sqrt();
         volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0;
         let along_normals: f64 = (0..3).map(|corner| (0..3).map(|axis| normals[9 * triangle + 3 * corner + axis] as f64 * wound[axis]).sum::<f64>()).sum();
-        assert!(along_normals > 0.0, "{name}: triangle {triangle} wound against its normals");
+        let squared = |side: [f64; 3]| side[0] * side[0] + side[1] * side[1] + side[2] * side[2];
+        let longest = squared(u).max(squared(v)).max(squared([v[0] - u[0], v[1] - u[1], v[2] - u[2]])).sqrt();
+        assert!(along_normals > 0.0 || squared(wound).sqrt() < lowest * longest, "{name}: triangle {triangle} wound against its normals");
         let centre = [0, 1, 2].map(|axis| (a[axis] + b[axis] + c[axis]) / 3.0);
         let off = body.closest_point(centre).unwrap().1;
         assert!(off <= chord * 1.01, "{name}: triangle {triangle} {off} off the body");
@@ -135,6 +145,31 @@ fn assert_faithful(name: &str, body: &Brep, chord: f64, angle_deg: f64, relative
         let exact = face.area(1e-6).unwrap();
         assert!((areas[index] - exact).abs() <= relative * exact, "{name}: face {index} meshed as {} against {exact}", areas[index]);
     }
+}
+
+/// A prism over a curve with a cusp, x = 3t - 6t^2 + 4t^3 and y = 3t - 3t^2 from t = `from` to 1 = x,
+/// and straight back over (0.2, 0), `size` times as large, and its volume: by the area under the
+/// curve, the integral of y dx = 9(t - 5t^2 + 8t^3 - 4t^4) dt, and the triangle left of it. At
+/// t = 0.5 the curve comes to a stop and turns round: however short a piece with the cusp in it, its
+/// tangent and the face's normal turn by half a turn.
+fn cusped_prism(from: f64, size: f64, height: f64) -> (Brep, f64) {
+    // the control point for three parameters (the curve's polar form), the curve's own being
+    // (0, 0), (1, 1), (0, 1), (1, 0)
+    let control = |parameters: [f64; 3]| {
+        let mut points = vec![[0.0, 0.0], [1.0, 1.0], [0.0, 1.0], [1.0, 0.0]];
+        for t in parameters {
+            points = points.windows(2).map(|pair| [0, 1].map(|axis| (1.0 - t) * pair[0][axis] + t * pair[1][axis])).collect();
+        }
+        [size * points[0][0], size * points[0][1], 0.0]
+    };
+    let points = [control([from; 3]), control([from, from, 1.0]), control([from, 1.0, 1.0]), control([1.0; 3])];
+    let curve = create_canonical_curve(&points, &[0.0, 1.0], &[4, 4], None, 3).unwrap();
+    let corner = [0.2 * size, 0.0, 0.0];
+    let outline = [curve, create_line_segment(points[3], corner).unwrap(), create_line_segment(corner, points[0]).unwrap()];
+    let body = linear_sweep(&outline, [0.0, 0.0, 1.0], height, true).unwrap();
+    let under = |t: f64| 4.5 * t.powi(2) - 15.0 * t.powi(3) + 18.0 * t.powi(4) - 7.2 * t.powi(5);
+    let (x, y) = (3.0 * from - 6.0 * from.powi(2) + 4.0 * from.powi(3), 3.0 * from - 3.0 * from.powi(2));
+    (body, (under(1.0) - under(from) + 0.5 * (x - 0.2) * y) * size * size * height)
 }
 
 /// A column of narrow flutes, twisted as it rises: free-form faces that bend tightly at the flutes'
@@ -216,6 +251,85 @@ fn meshes_twisted_flutes_faithfully() {
     }
     drop(body);
     thread::bury();
+}
+
+/// An edge with a cusp was halved down to samples that fell together, and the faces beside it went to
+/// SMLib. With the cusp almost at its end the edge turns back within a fraction of the chord, and
+/// its samples' parameters were looked for on the wrong side of it.
+#[test]
+fn meshes_a_face_along_a_cusp() {
+    thread::start();
+    for from in [0.1, 0.48, 0.495] {
+        let (mut body, exact) = cusped_prism(from, 20.0, 5.0);
+        // away from the origin, where points of the mesh (f32) have to lie further apart
+        body.translate([120.0, 110.0, 0.0]).unwrap();
+        assert!((body.volume(1e-6).unwrap() - exact).abs() < 1e-4 * exact, "from {from}: {:?} against {exact}", body.volume(1e-6));
+        for (chord, angle_deg) in [(0.05, 10.0), (0.02, 6.0), (0.01, 5.0)] {
+            // lower than this the sides of a triangle are rounding: f32 steps by 8e-6 there
+            let lowest = f64::max(1e-3 * chord, 6e-5);
+            assert_faithful_but_for_slivers(&format!("from {from}"), &body, chord, angle_deg, 0.02, lowest);
+        }
+    }
+    thread::bury();
+}
+
+/// Single faces of vases that run out to a tip, each closed by itself from behind
+/// (tessellation/README.md): the mesher gave them up, or filled the tip with thousands of points.
+#[test]
+fn meshes_faces_up_to_their_tips() {
+    thread::start();
+    for (name, most_triangles) in [("cusp", 12_000), ("edge-of-no-length", 2_500), ("at-a-pole", 500), ("hook", 3_000), ("hook-slanted", 7_000)] {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/tessellation/wave-tip-{name}.smb"));
+        let body = Brep::read_from_file(path.to_str().unwrap(), false).unwrap();
+        for (chord, angle_deg) in [(0.05, 10.0), (0.02, 6.0), (0.01, 5.0)] {
+            let triangles = assert_face_and_back_fit(name, &body, chord, angle_deg);
+            assert!(triangles <= most_triangles, "{name}: {triangles} triangles at {chord} mm");
+        }
+        drop(body);
+    }
+    thread::bury();
+}
+
+/// An edge's length, over a hundred straight pieces.
+fn length(edge: &Edge) -> f64 {
+    let (start, end) = edge.parameter_range().unwrap();
+    let points: Vec<[f64; 3]> = (0..=100).map(|step| edge.point_at(start + (end - start) * step as f64 / 100.0).unwrap()).collect();
+    points.windows(2).map(|pair| (pair[0][0] - pair[1][0]).hypot(pair[0][1] - pair[1][1]).hypot(pair[0][2] - pair[1][2])).sum()
+}
+
+/// The two faces' meshes fit each other and the body, and no face meets itself along a side: how
+/// many triangles they have. The two may share a side between points of their edges, so a side is
+/// counted along each way, not twice in all.
+fn assert_face_and_back_fit(name: &str, body: &Brep, chord: f64, angle_deg: f64) -> usize {
+    let mesh = body.tessellate_by_mesher(&quality(chord, angle_deg)).unwrap_or_else(|| panic!("{name}: the mesher left it to SMLib at {chord} mm, {angle_deg}°"));
+    let (points, stream, face_ids) = (mesh.points(), mesh.stream(), mesh.face_ids());
+    let point = |index: i32| [0, 1, 2].map(|axis| points[3 * index as usize + axis] as f64);
+    let mut ways = std::collections::HashMap::new();
+    let mut between = std::collections::HashSet::new();
+    let mut areas = [0.0; 2];
+    for (corners, &face) in stream.chunks(4).zip(face_ids) {
+        let mut sorted = [corners[1], corners[2], corners[3]];
+        sorted.sort_unstable();
+        assert!(between.insert(sorted), "{name}: two triangles lie on each other at {chord} mm");
+        for (from, to) in [(corners[1], corners[2]), (corners[2], corners[3]), (corners[3], corners[1])] {
+            let of_faces: &mut [[u32; 2]; 2] = ways.entry((from.min(to), from.max(to))).or_default();
+            of_faces[face as usize][usize::from(from < to)] += 1;
+        }
+        let [a, b, c] = [point(corners[1]), point(corners[2]), point(corners[3])];
+        let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+        areas[face as usize] += 0.5 * (u[1] * v[2] - u[2] * v[1]).hypot(u[2] * v[0] - u[0] * v[2]).hypot(u[0] * v[1] - u[1] * v[0]);
+        let off = body.closest_point([0, 1, 2].map(|axis| (a[axis] + b[axis] + c[axis]) / 3.0)).unwrap().1;
+        assert!(off <= chord * 1.01, "{name}: a triangle {off} off the face at {chord} mm");
+    }
+    assert!(ways.values().all(|[front, back]| front[0] + back[0] == front[1] + back[1]), "{name}: the mesh is open at {chord} mm");
+    assert!(ways.values().flatten().all(|ways| ways[0] <= 1 && ways[1] <= 1), "{name}: a face meets itself at {chord} mm");
+    for (area, face) in areas.into_iter().zip(body.faces()) {
+        let exact = face.area(1e-6).unwrap();
+        // what the chord allows along the face's boundary
+        let boundary: f64 = face.edges().iter().map(length).sum();
+        assert!((area - exact).abs() <= chord * boundary, "{name}: meshed as {area} against {exact} at {chord} mm");
+    }
+    face_ids.len()
 }
 
 #[test]

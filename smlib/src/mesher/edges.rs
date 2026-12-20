@@ -2,9 +2,10 @@
 //! The samples along each edge, taken once for both of its faces: fine enough for the curve's
 //! chord and angle, and for the steps each face's mesh takes across it.
 
+use super::chart::Side;
 use super::{FaceNeeds, Limits};
 use crate::analytic::{cross, dot, length, subtract};
-use crate::{Edge, Point, Vector, Vertex};
+use crate::{Edge, Face, Point, Vector, Vertex};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -13,15 +14,27 @@ const EDGE_SAMPLES: usize = 20_000;
 /// halvings of one stretch of an edge, at most
 const DEPTH: u32 = 30;
 
-/// An edge's samples in the order of its parameter: indices into the mesh's points.
-pub(super) struct EdgeSamples {
+/// An edge's samples in the order of its parameter: indices into the mesh's points, and their
+/// parameters in those of its faces that have the edge for a side of their domain.
+pub(super) struct EdgeSamples<'body> {
     pub(super) indices: Vec<u32>,
+    pub(super) parameters: Vec<(Face<'body>, Vec<[f64; 2]>)>,
+}
+
+/// Whether a stretch of a curve is too short for its angle to count. At a cusp the curve turns round
+/// however short the stretch, and so does the normal of a face that runs out to a tip there: halved
+/// for that on and on, the stretch would give samples that fall together.
+fn is_too_short_to_bend(start: Point, middle: Point, end: Point, limits: &Limits) -> bool {
+    length(subtract(middle, start)) + length(subtract(end, middle)) < limits.shortest_bent
 }
 
 /// Whether the curve from `start` over `middle` to `end` needs a sample between them: for its chord
 /// and angle, or for a face along it whose parameters it crosses in larger steps than that face's
 /// mesh takes.
 pub(super) fn needs_split(start: Point, middle: Point, end: Point, limits: &Limits, around: &[FaceNeeds]) -> bool {
+    if is_too_short_to_bend(start, middle, end, limits) {
+        return false;
+    }
     let chord = subtract(end, start);
     let span = length(chord);
     let to_middle = subtract(middle, start);
@@ -46,12 +59,20 @@ type FaceSpots = Vec<Option<([f64; 2], Vector)>>;
 /// so far, by the sample's parameter.
 struct EdgeWalk<'walk, 'body> {
     edge: &'walk Edge<'body>,
+    range: (f64, f64),
     limits: &'walk Limits,
     around: &'walk [FaceNeeds<'body>],
+    /// the side of each face's domain that the edge runs along
+    sides: Vec<Option<Side>>,
     free_normals: RefCell<HashMap<u64, FaceSpots>>,
 }
 
 impl EdgeWalk<'_, '_> {
+    /// How far along the edge a parameter is, from 0 to 1.
+    fn share_of(&self, parameter: f64) -> f64 {
+        (parameter - self.range.0) / (self.range.1 - self.range.0)
+    }
+
     /// The parameters and normals of the edge's free-form faces at a sample (None for its other
     /// faces), found from those at `near`, a sample next to it, where there are any.
     fn free_normals_at(&self, sample: (f64, Point), near: Option<&FaceSpots>) -> FaceSpots {
@@ -65,7 +86,8 @@ impl EdgeWalk<'_, '_> {
             .enumerate()
             .map(|(index, needs)| {
                 let guess = near.and_then(|near| near[index]).map(|(at, _)| at);
-                needs.chart.free_normal_at(sample.1, guess, self.limits.chord)
+                let known = self.sides[index].map(|side| side.at(self.share_of(sample.0)));
+                needs.chart.free_normal_at(sample.1, known, guess, self.limits.chord)
             })
             .collect();
         self.free_normals.borrow_mut().insert(key, normals.clone());
@@ -75,7 +97,7 @@ impl EdgeWalk<'_, '_> {
     /// Whether a free-form face's normal turns by more than the surface angle from `start` over
     /// `middle` to `end`: its triangles along the edge could not keep to the angle.
     fn free_face_turns(&self, start: (f64, Point), middle: (f64, Point), end: (f64, Point)) -> bool {
-        if !self.around.iter().any(|needs| needs.chart.normal_follows_parameters()) {
+        if !self.around.iter().any(|needs| needs.chart.normal_follows_parameters()) || is_too_short_to_bend(start.1, middle.1, end.1, self.limits) {
             return false;
         }
         let turns = |first: &FaceSpots, second: &FaceSpots| {
@@ -126,7 +148,7 @@ fn vertex_index<'body>(vertex: Vertex<'body>, points: &mut Vec<Point>, vertex_in
 }
 
 /// An edge's samples, its ends its vertices' points, the points between added to `points`.
-pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[FaceNeeds], points: &mut Vec<Point>, vertex_indices: &mut HashMap<Vertex<'body>, u32>) -> Option<EdgeSamples> {
+pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[FaceNeeds<'body>], points: &mut Vec<Point>, vertex_indices: &mut HashMap<Vertex<'body>, u32>) -> Option<EdgeSamples<'body>> {
     let (first, last) = edge.parameter_range().ok()?;
     if first.is_nan() || last.is_nan() || last <= first {
         return None;
@@ -144,7 +166,7 @@ pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[
         let middle = edge.point_at(0.5 * (first + last)).ok()?;
         if length(subtract(middle, first_point)) <= 16.0 * f64::EPSILON * (1.0 + length(first_point)) {
             let index = vertex_index(first_vertex, points, vertex_indices)?;
-            return Some(EdgeSamples { indices: vec![index, index] });
+            return Some(EdgeSamples { indices: vec![index, index], parameters: Vec::new() });
         }
         for piece in 1..4 {
             let parameter = first + (last - first) * piece as f64 / 4.0;
@@ -152,7 +174,8 @@ pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[
         }
     }
     corners.push((last, last_point));
-    let walk = EdgeWalk { edge, limits, around, free_normals: RefCell::new(HashMap::new()) };
+    let sides = around.iter().map(|needs| needs.chart.side_along(edge, limits)).collect();
+    let walk = EdgeWalk { edge, range: (first, last), limits, around, sides, free_normals: RefCell::new(HashMap::new()) };
     let mut samples = vec![corners[0]];
     for pair in corners.windows(2) {
         walk.refine(pair[0], pair[1], 0, &mut samples)?;
@@ -164,5 +187,10 @@ pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[
         points.push(point);
     }
     indices.push(vertex_index(last_vertex, points, vertex_indices)?);
-    Some(EdgeSamples { indices })
+    let parameters = around.iter().zip(&walk.sides).filter_map(|(needs, side)| {
+        let known: Vec<[f64; 2]> = samples.iter().map(|&(parameter, _)| side.map(|side| side.at(walk.share_of(parameter)))).collect::<Option<_>>()?;
+        let mut placed = known.iter().zip(&samples);
+        placed.all(|(&at, &(_, point))| needs.chart.lies_at(at, point, limits)).then_some((needs.face, known))
+    });
+    Some(EdgeSamples { indices, parameters: parameters.collect() })
 }

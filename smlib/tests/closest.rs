@@ -87,3 +87,23 @@ fn a_point_on_a_side_of_a_surface_stays_in_its_domain() {
     drop(body);
     thread::bury();
 }
+
+/// A point on a side of a surface's domain came out beyond it by a rounding, and the surface could
+/// not be evaluated there (tessellation/README.md).
+#[test]
+fn a_surface_can_be_evaluated_at_its_closest_point() {
+    thread::start();
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/tessellation/wave-side-closest-point.smb");
+    let body = Brep::read_from_file(path.to_str().unwrap(), false).unwrap();
+    let surface = body.faces()[0].surface();
+    let target = [-34.19770184947793, 18.125611147065683, 0.0];
+    let (closest, parameters, distance) = surface.closest_point(target).unwrap();
+    let [u, v] = parameters.unwrap();
+    let (low, high) = surface.uv_domain();
+    assert!((low[0]..=high[0]).contains(&u) && (low[1]..=high[1]).contains(&v), "({u:e}, {v:e}) outside {low:?}..{high:?}");
+    assert!(distance < 1e-6, "the point lies on the surface, not {distance} off it");
+    let evaluated = surface.derivatives(u, v).unwrap().0;
+    assert!((0..3).all(|axis| (evaluated[axis] - closest[axis]).abs() < 1e-9), "{evaluated:?} is not {closest:?}");
+    drop(body);
+    thread::bury();
+}

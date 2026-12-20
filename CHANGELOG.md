@@ -19,13 +19,14 @@ NVIDIA's its SMLib is based on.
   surfaces of revolution and of extrusion). A free-form face starts from a grid of points as close
   as the surface bends there and wider where it runs flat, and its edges are sampled as finely as
   the faces' normals turn along them; a triangle that lies turned over across a tight bend is split
-  until it lies right. A whole sphere is meshed in two halves, split along the great circle through
-  its seam, each seen from the middle of the other; a free-form face with a side that shrinks to a
-  point (a profile turned about an axis it touches, at either end or both) meets it in a pole. A
-  body goes to SMLib, with the same result as before, when it holds a free-form face whose mesh
-  folds over in triangles too small to split, or a face with a hole outside its outer loop (as a
-  face moved by `replace_faces` can leave it), whose mesh by SMLib shows that, and when the mesh is
-  asked for with `max_edge` or `max_aspect` (textures).
+  until it lies right. An edge that comes to a stop and turns round (a cusp), and a face that runs
+  out to a tip, are meshed up to a thousandth of the chord. A whole sphere is meshed in two
+  halves, split along the great circle through its seam, each seen from the middle of the other; a
+  free-form face with a side that shrinks to a point (a profile turned about an axis it touches,
+  at either end or both) meets it in a pole. A body goes to SMLib, with the same result as before,
+  when it holds a free-form face whose mesh folds over in triangles too small to split, or a face
+  with a hole outside its outer loop (as a face moved by `replace_faces` can leave it), whose mesh
+  by SMLib shows that, and when the mesh is asked for with `max_edge` or `max_aspect` (textures).
   Measured on one machine (SMLib → own), for a mesh export (chord 0.015 % of the diagonal, 3°,
   median of 3 runs): an enclosure of 83 faces 1682 → 107 ms, a torus 243 → 13 ms, a box rounded
   on every edge 196 → 5.4 ms, a profile turned from a spline 261 → 28 ms, a whole sphere 98 →

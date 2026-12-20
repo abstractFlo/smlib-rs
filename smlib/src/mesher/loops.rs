@@ -54,7 +54,8 @@ pub(super) fn boundary(face: &Face, needs: &FaceNeeds, samples: &HashMap<Edge, E
     // how many layouts the outer loop, which comes first, gave
     let mut outer_layouts = None;
     for loop_edges in face.boundary_loops().ok()? {
-        layouts.extend(lay_out(chart, loop_indices(&loop_edges, samples)?, points, limits, pole_step)?);
+        let (globals, known): (Vec<u32>, Vec<Option<[f64; 2]>>) = loop_points(face, &loop_edges, samples)?.into_iter().unzip();
+        layouts.extend(lay_out(chart, globals, &known, points, limits, pole_step)?);
         outer_layouts.get_or_insert(layouts.len());
     }
     if layouts.is_empty() || layouts.iter().any(|layout| layout.turns[1] != 0 || layout.turns[0].abs() > 1) {
@@ -160,15 +161,20 @@ fn open_band(first: &Layout, second: &Layout, holes: &[&Layout]) -> (Layout, Lay
     (first, second, cut)
 }
 
-/// The indices of a loop's points, each once, in order round it.
-fn loop_indices(loop_edges: &[(Edge, bool)], samples: &HashMap<Edge, EdgeSamples>) -> Option<Vec<u32>> {
-    let mut pieces: Vec<Vec<u32>> = Vec::with_capacity(loop_edges.len());
+/// A point of a loop: its index, and its parameters where its edge tells them.
+type LoopPoint = (u32, Option<[f64; 2]>);
+
+/// The points of a loop, each once, in order round it.
+fn loop_points(face: &Face, loop_edges: &[(Edge, bool)], samples: &HashMap<Edge, EdgeSamples>) -> Option<Vec<LoopPoint>> {
+    let mut pieces: Vec<Vec<LoopPoint>> = Vec::with_capacity(loop_edges.len());
     for (edge, forward) in loop_edges {
-        let mut indices = samples.get(edge)?.indices.clone();
+        let sampled = samples.get(edge)?;
+        let known = sampled.parameters.iter().find(|(of, _)| of == face).map(|(_, known)| known);
+        let mut piece: Vec<LoopPoint> = sampled.indices.iter().enumerate().map(|(index, &global)| (global, known.map(|known| known[index]))).collect();
         if !forward {
-            indices.reverse();
+            piece.reverse();
         }
-        pieces.push(indices);
+        pieces.push(piece);
     }
     let count = pieces.len();
     if count == 0 {
@@ -176,22 +182,22 @@ fn loop_indices(loop_edges: &[(Edge, bool)], samples: &HashMap<Edge, EdgeSamples
     }
     if count > 1 {
         // each piece runs on from where the one before it ends
-        let (head, tail) = (pieces[0][0], *pieces[0].last()?);
-        let (next_head, next_tail) = (pieces[1][0], *pieces[1].last()?);
+        let (head, tail) = (pieces[0][0].0, pieces[0].last()?.0);
+        let (next_head, next_tail) = (pieces[1][0].0, pieces[1].last()?.0);
         if tail != next_head && tail != next_tail && (head == next_head || head == next_tail) {
             pieces[0].reverse();
         }
         for index in 1..count {
-            let end = *pieces[index - 1].last()?;
-            if pieces[index][0] != end {
+            let end = pieces[index - 1].last()?.0;
+            if pieces[index][0].0 != end {
                 pieces[index].reverse();
-                if pieces[index][0] != end {
+                if pieces[index][0].0 != end {
                     return None;
                 }
             }
         }
     }
-    if pieces[count - 1].last()? != &pieces[0][0] {
+    if pieces[count - 1].last()?.0 != pieces[0][0].0 {
         return None;
     }
     Some(pieces.iter().flat_map(|piece| piece[..piece.len() - 1].iter().copied()).collect())
@@ -255,9 +261,9 @@ fn walk_loop(raw: &[([f64; 2], bool)], globals: &[u32], periods: [f64; 2], pole_
 
 /// The loop's points in parameters, split where it runs out and back along a slit, or None where
 /// it lies off the surface or encloses nothing.
-fn lay_out(chart: &Chart, globals: Vec<u32>, points: &[Point], limits: &Limits, pole_step: f64) -> Option<Vec<Layout>> {
+fn lay_out(chart: &Chart, globals: Vec<u32>, known: &[Option<[f64; 2]>], points: &[Point], limits: &Limits, pole_step: f64) -> Option<Vec<Layout>> {
     let periods = chart.periods();
-    let raw = chart.loop_parameters(&globals, points, limits)?;
+    let raw = chart.loop_parameters(&globals, known, points, limits)?;
     let mut walk = walk_loop(&raw, &globals, periods, pole_step, &[])?;
     if walk.turnbacks > 0 {
         // where the loop turns back at a pole along the edge it came (a cone's seam to its apex),

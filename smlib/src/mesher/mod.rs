@@ -17,6 +17,7 @@ use crate::{Brep, Edge, Face, Point, Tessellation, Vertex};
 use chart::Chart;
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::hash::BuildHasherDefault;
 
 /// A tessellation as the shim's CsMesh holds one.
 pub(crate) struct MeshArrays {
@@ -31,12 +32,33 @@ struct Limits {
     chord: f64,
     curve_angle: f64,
     surface_angle: f64,
+    /// an edge's stretch or a triangle shorter than this is no longer split for how much it bends:
+    /// at a cusp, or at the tip of a face, that stays the same however small the piece
+    shortest_bent: f64,
+}
+
+impl Limits {
+    fn new(body: &Brep, quality: &Tessellation) -> Option<Limits> {
+        let mut furthest: f64 = 0.0;
+        for vertex in body.vertices() {
+            furthest = vertex.point().ok()?.iter().fold(furthest, |most, coordinate| most.max(coordinate.abs()));
+        }
+        // the mesh holds its points as f32: samples closer than that tells apart would be one point
+        let told_apart = 4.0 * f64::from(f32::EPSILON) * furthest;
+        Some(Limits {
+            chord: quality.chord,
+            curve_angle: quality.curve_angle_deg.to_radians(),
+            surface_angle: quality.surface_angle_deg.to_radians(),
+            shortest_bent: told_apart.max(1e-3 * quality.chord),
+        })
+    }
 }
 
 /// A face's shape as the mesher lays it out, and the largest steps in its parameters its mesh may
 /// take (None along a straight direction): the samples along its edges keep to them too.
 #[derive(Clone, Copy)]
 struct FaceNeeds<'body> {
+    face: Face<'body>,
     chart: Chart<'body>,
     steps: [Option<f64>; 2],
 }
@@ -55,7 +77,7 @@ pub(crate) fn tessellate(body: &Brep, quality: &Tessellation) -> Option<MeshArra
     if !(quality.chord > 0.0 && quality.curve_angle_deg > 0.0 && quality.surface_angle_deg > 0.0) || quality.max_aspect != 0.0 || quality.max_edge != 0.0 {
         return None;
     }
-    let limits = Limits { chord: quality.chord, curve_angle: quality.curve_angle_deg.to_radians(), surface_angle: quality.surface_angle_deg.to_radians() };
+    let limits = Limits::new(body, quality)?;
     let faces = body.faces();
     let mut needs: HashMap<Face, FaceNeeds> = HashMap::with_capacity(faces.len());
     for face in &faces {
@@ -69,13 +91,48 @@ pub(crate) fn tessellate(body: &Brep, quality: &Tessellation) -> Option<MeshArra
         let sampled = edges::sample_edge(&edge, &limits, &around, &mut points, &mut vertex_indices)?;
         samples.insert(edge, sampled);
     }
+    let boundary_points = points.len();
     let mut mesh = MeshArrays { points: Vec::new(), normals: Vec::new(), stream: Vec::new(), face_ids: Vec::new() };
     for (face_id, face) in faces.iter().enumerate() {
         let face_needs = &needs[face];
         faces::mesh_face(face, face_id as i32, face_needs, &samples, &limits, &mut points, &mut mesh).or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
     }
+    // free-form faces run out to such tips; a body of planes and rounds can have a great many triangles
+    if needs.values().any(|face_needs| matches!(face_needs.chart, Chart::Free(_))) {
+        cancel_opposites(&mut mesh, boundary_points);
+    }
     mesh.points = points.iter().flat_map(|point| point.map(|coordinate| coordinate as f32)).collect();
     Some(mesh)
+}
+
+/// Takes out triangles between the same three points of edges that look opposite ways: two faces
+/// along an edge that both cut off the same corner of it. They lie on each other and close off
+/// nothing, but their sides would be shared by four triangles.
+fn cancel_opposites(mesh: &mut MeshArrays, boundary_points: usize) {
+    let mut between: HashMap<(u64, u64), usize, BuildHasherDefault<faces::IndexHasher>> = HashMap::default();
+    let mut cancelled = vec![false; mesh.face_ids.len()];
+    for (index, triangle) in mesh.stream.as_chunks::<4>().0.iter().enumerate() {
+        let corners = [triangle[1], triangle[2], triangle[3]];
+        if corners.iter().any(|&corner| corner as usize >= boundary_points) {
+            continue;
+        }
+        // started at its lowest point, so that the opposite one has the other two swapped
+        let lowest = (0..3).min_by_key(|&corner| corners[corner]).unwrap_or(0);
+        let [first, second, third] = [0, 1, 2].map(|step| corners[(lowest + step) % 3] as u64);
+        if let Some(opposite) = between.remove(&(first << 32 | third, second)) {
+            cancelled[index] = true;
+            cancelled[opposite] = true;
+        } else {
+            between.insert((first << 32 | second, third), index);
+        }
+    }
+    if !cancelled.contains(&true) {
+        return;
+    }
+    let kept = |index: usize| !cancelled[index];
+    mesh.stream = mesh.stream.as_chunks::<4>().0.iter().enumerate().filter(|&(index, _)| kept(index)).flat_map(|(_, triangle)| triangle.iter().copied()).collect();
+    mesh.normals = mesh.normals.as_chunks::<9>().0.iter().enumerate().filter(|&(index, _)| kept(index)).flat_map(|(_, normals)| normals.iter().copied()).collect();
+    mesh.face_ids = mesh.face_ids.iter().enumerate().filter(|&(index, _)| kept(index)).map(|(_, &face)| face).collect();
 }
 
 /// A face's chart and its steps, its v range told by its corners.
@@ -91,7 +148,7 @@ fn face_needs<'body>(face: &Face<'body>, limits: &Limits) -> Option<FaceNeeds<'b
     if low > high {
         (low, high) = (0.0, 0.0);
     }
-    Some(FaceNeeds { chart, steps: chart.steps(limits, low, high) })
+    Some(FaceNeeds { face: *face, chart, steps: chart.steps(limits, low, high) })
 }
 
 /// The step in angle along a circle of `radius` that keeps the chord and the angle.
