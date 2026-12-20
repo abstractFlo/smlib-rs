@@ -182,6 +182,20 @@ NVIDIA's its SMLib is based on.
   surface they could lie outside by a rounding error (-3e-33 where the side is at 0), and
   `Surface::normal`, `Face::normal_at_uv` and `Face::outward_normal_at_uv` refused them with
   `SM_ERR_INVALID_INPUT`.
+- A round whose end lies beside the rim of a hole in a face (the corner between a bar and a post
+  under a plate) closes at small radii too. Up to 0.1 mm in one such corner it left the body open
+  there without an error: close to a tangent SMLib asks whether a point lies within the rim, and
+  took "outside the rim of the hole" for "outside the face". Booleans still do, as that answer
+  holds where two surfaces all but coincide.
+- Rounds, chamfers and hollowing end with an error where they crashed the process: a chamfer that
+  ends where a post touches the side or a hole opens to it, a round along edges that run on
+  smoothly into one another beside a post (the joined curve had no owner), a round that rolls over
+  a seam and off an end on the same stretch, and three places where hollowing a plate with a post
+  half over its side went on using an edge that had been squeezed out, deleted or joined with
+  another.
+- A round or a chamfer that leaves a solid open, and a hollowing that loses all its material, are
+  errors. They used to be reported as done, with an open body or one of volume 0. The body that was
+  to be rounded is changed then, as it was before: round a copy to keep it.
 - `Face::set_tag` keeps all 64 bits of the tag on Windows and in WebAssembly; the upper 32 were lost
   there without an error.
 

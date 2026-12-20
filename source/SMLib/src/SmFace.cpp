@@ -13402,6 +13402,15 @@ SmStatus SmFace::RemoveUVTrimCurves()
 } // end SmFace::RemoveUVTrimCurves()
 
 /*******************************************************************//**
+PURPOSE: SmRoundMergeScope: how many are open in this thread.
+***********************************************************************/
+static thread_local int tOpenRoundMergeScopes = 0 ;
+
+SmRoundMergeScope::SmRoundMergeScope()  { tOpenRoundMergeScopes++ ; }
+SmRoundMergeScope::~SmRoundMergeScope() { tOpenRoundMergeScopes-- ; }
+SmBoolean SmRoundMergeScope::IsOpen()   { return tOpenRoundMergeScopes > 0 ; }
+
+/*******************************************************************//**
 PURPOSE:
    Classify a curve interval, known to lie on this face, that crosses one
    (or two) face edge(s), based on the geometric relations between
@@ -14242,6 +14251,12 @@ SmBoolean bDebugMe = FALSE;
                                                                    dEdgeParam, 
                                                                    eOrient );
 
+      // smlib-rs: outside the loop round a hole is in the face. It was taken for outside of it,
+      // so a small round's arc beside a hole's rim was not merged and the body stayed open.
+      // Inside that loop is not: it is backwards, see below.
+      const SmBoolean bIsBesideHole = eCont == SM_POC_OUTSIDE && ! pLoop->IsOuterLoop()
+                                      && SmRoundMergeScope::IsOpen();
+
       // If it's inside, but the loop is backwards, that's really the outside.
       // This can happen on a sphere, for example.
       if ( eCont == SM_POC_INSIDE && eOrient == SM_OT_OPPOSITE )
@@ -14256,7 +14271,7 @@ SmBoolean bDebugMe = FALSE;
         }
       else if ( eCont == SM_POC_OUTSIDE )
         {
-          rbIsInsideThisFaceSector = FALSE;
+          rbIsInsideThisFaceSector = bIsBesideHole;
           rbPossibleProblem = FALSE;
           reClassifyProblem = SM_CP_NONE;
           return SM_SUCCESS;

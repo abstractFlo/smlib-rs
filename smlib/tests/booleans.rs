@@ -141,3 +141,42 @@ fn rod_ending_where_it_touches_a_round_wall() {
     }
     thread::bury();
 }
+
+/// A hole from below ends under a block and touches the block's side from inside: the ceiling it leaves there is a
+/// face of its own. Taken for a part of the plate's top, it left a body of the right volume with a face missing.
+#[test]
+fn hole_ending_under_a_block_whose_side_it_touches() {
+    thread::start();
+    let plate = create_box([0.0; 3], 60.0, 40.0, 5.0).unwrap();
+    let block = create_box([9.5, 16.0, 5.0], 5.0, 16.0, 3.0).unwrap();
+    let hole = create_cylinder([12.0, 30.0, 0.0], 2.0, 5.0).unwrap();
+    let body = boolean_difference(boolean_union(plate, block).unwrap(), hole).unwrap();
+    assert!(body.is_manifold_solid());
+    let ceiling = std::f64::consts::PI * 4.0;
+    assert!((volume(&body) - (12240.0 - 5.0 * ceiling)).abs() < 1e-4, "volume {}", volume(&body));
+    let level = |face: &Face| {
+        let (low, high) = face.bounding_box(true).unwrap();
+        (low[2] - 5.0).abs() < 1e-6 && (high[2] - 5.0).abs() < 1e-6
+    };
+    let mut areas: Vec<f64> = body.faces().iter().filter(|face| level(face)).map(|face| face.area(1e-9).unwrap()).collect();
+    areas.sort_by(f64::total_cmp);
+    assert_eq!(areas.len(), 2, "the faces at the plate's top: {areas:?}");
+    assert!((areas[0] - ceiling).abs() < 1e-4 && (areas[1] - 2320.0).abs() < 1e-4, "{areas:?}");
+    // the plate's 6, the block's 5, the hole's wall and ceiling
+    assert_eq!(body.face_count(), 13);
+    thread::bury();
+}
+
+/// A rod put back into a hole of its own size, a hair beside its middle. With "outside a hole's loop" taken for "in the
+/// face" in booleans too, as it is where rounds are merged, the rod was gone.
+#[test]
+fn rod_a_hair_beside_the_middle_of_its_hole() {
+    thread::start();
+    let plate = create_box([0.0; 3], 40.0, 20.0, 5.0).unwrap();
+    let drilled = boolean_difference(plate, create_cylinder([20.0, 10.0, -1.0], 1.0, 7.0).unwrap()).unwrap();
+    let body = boolean_union(drilled, create_cylinder([20.0, 10.0001, -1.0], 1.0, 7.0).unwrap()).unwrap();
+    assert!(body.is_manifold_solid());
+    let expected = 4000.0 + 2.0 * std::f64::consts::PI;
+    assert!((volume(&body) - expected).abs() < 2e-3, "volume {}, expected {expected}", volume(&body));
+    thread::bury();
+}

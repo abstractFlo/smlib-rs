@@ -599,3 +599,38 @@ fn fillet_box_corners_set_back_stay_tangent() {
     }
     thread::bury();
 }
+
+/// The section a round adds between the line x = 1 and the circle of 3 about the origin: the ball's middle is at
+/// x = 1 + radius, 3 + radius from the origin.
+fn section_between_side_and_post(radius: f64) -> f64 {
+    let (x, reach) = (1.0 + radius, 3.0 + radius);
+    let y = (reach * reach - x * x).sqrt();
+    let outline = [[1.0, 8.0_f64.sqrt()], [1.0, y], [x, y], [3.0 * x / reach, 3.0 * y / reach]];
+    let next = outline.iter().cycle().skip(1);
+    let doubled: f64 = outline.iter().zip(next).map(|(from, to)| from[0] * to[1] - from[1] * to[0]).sum();
+    let at_ball = (y / reach).asin();
+    let on_circle = (x / reach).asin() - (1.0_f64 / 3.0).asin();
+    doubled.abs() / 2.0 - 4.5 * (on_circle - on_circle.sin()) - radius * radius * at_ball / 2.0
+}
+
+/// The corner between a bar and a post below a plate: the end of the round lies beside the rim of a
+/// hole in the plate's lower face. Small rounds left the body open there without an error.
+#[test]
+fn fillet_small_round_ending_beside_the_rim_of_a_hole() {
+    thread::start();
+    let plate = create_box([0.0; 3], 60.0, 40.0, 5.0).unwrap();
+    let bar = create_box([11.0, 22.0, -1.0], 2.0, 16.0, 1.0).unwrap();
+    let post = create_cylinder([12.0, 36.0, -1.0], 3.0, 1.0).unwrap();
+    let sharp = boolean_union(boolean_union(plate, bar).unwrap(), post).unwrap();
+    let corner = [13.0, 36.0 - 8.0_f64.sqrt(), -0.5];
+    for radius in [0.01, 0.05, 0.1, 0.15, 0.7] {
+        let mut body = sharp.copy().unwrap();
+        let edge = body.edges().into_iter().find(|edge| edge.closest_point(corner).unwrap().2 < 1e-4).unwrap().handle();
+        body.fillet_edges(&[edge], radius, CrossSection::Circular, 1, 1.0).unwrap();
+        assert!(body.is_manifold_solid(), "radius {radius}: open");
+        // the edge is 1 long
+        let (added, expected) = (body.volume(1e-9).unwrap() - sharp.volume(1e-9).unwrap(), section_between_side_and_post(radius));
+        assert!((added - expected).abs() < 1e-6, "radius {radius}: the round adds {added} mm³, not {expected}");
+    }
+    thread::bury();
+}

@@ -3231,6 +3231,7 @@ SmStatus SmFilletExecutive::DoFilleting
   ( SmFilletErrorInfo * pOptFilletErrorInfo )
 {
   SmFilletKeepEdges sKeepEdges( *m_pTargetBrep ) ;
+  const SmRoundMergeScope sRoundMergeScope ;
 
   SmTemporaryChangeValue< SmBoolean > sDoingBool( SM_CONST_CAST(SmContext*, &m_crContext)->GetDoingBooleanRef(), TRUE );
 
@@ -5142,6 +5143,9 @@ SmStatus SmFilletExecutive::CreateSmoothEdgeSequence( SmTArray< SmFilletSolver* 
       }
 
       pE->SetCurve( pNewCurve, TRUE );  // TRUE: Delete existing curve.
+      // smlib-rs: SetCurve() leaves this to its caller. SmShape finds an edge by the owner of
+      // its curve, and crashed on one without.
+      pNewCurve->SetOwner( pE );
   }
 
   return SM_SUCCESS;

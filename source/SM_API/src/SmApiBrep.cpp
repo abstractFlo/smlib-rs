@@ -14,6 +14,7 @@ PURPOSE:
 #include "StdAfx.h"
 
 #include "SmApiBrep.h"
+#include "SmApiQueries.h"
 #include "SmApiGeneral.h"
 
 #include <SmBrepCutting.h>
@@ -2073,6 +2074,32 @@ SmApiStatus SmApiBooleanTrees
 } // SmApiBooleanTrees
 
 /*******************************************************************//**
+PURPOSE --- Whether a body is closed and holds material
+
+NOTES ---   Added in smlib-rs.  SmBrep::IsManifoldSolid() asks for the closed
+            edges only: it is TRUE for a body that encloses nothing but void.
+***********************************************************************/
+static SmBoolean sm_IsSolid( const SmBrep* pBrep )
+{
+    SmBoolean bIsSolid = FALSE;
+    return SmApiBrepIsManifoldSolid( pBrep, bIsSolid ) == SM_SUCCESS && bIsSolid;
+}
+
+/*******************************************************************//**
+PURPOSE --- Sew and orient a body after its edges were rounded or chamfered
+
+NOTES ---   Added in smlib-rs.  A solid that the rounds left open is an error:
+            the sewing gives up without one.
+***********************************************************************/
+static SmStatus sm_FinishRounds( SmBrep* pBrep, SmFilletExecutive& rFilExec, SmBoolean bWasSolid )
+{
+    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, rFilExec.GetOrientedSurfaces() );
+    if( bWasSolid && !sm_IsSolid( pBrep ) )
+        { SER_MSG( SM_ERR, _T("The rounded edges leave the solid open") ); }
+    return SM_SUCCESS;
+}
+
+/*******************************************************************//**
 PURPOSE --- Fillet specified edges with same radius and cross-section type
 
 NOTES ---   Wraps SmFilletExecutive::SetFilletParameters + DoFillet
@@ -2099,6 +2126,7 @@ SmApiStatus SmApiFilletEdges
     if( lXSectType == 0 ) eFSGType = SM_FSG_LINEAR;
     else if( lXSectType == 2 ) eFSGType = SM_FSG_BLEND_CURVE;
 
+    const SmBoolean bWasSolid = sm_IsSolid( pBrep );
     SmFilletExecutive sFilExec( *pContext, pBrep );
     sFilExec.SetDoGlobalMerge( TRUE );
 
@@ -2110,7 +2138,7 @@ SmApiStatus SmApiFilletEdges
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+    SER( sm_FinishRounds( pBrep, sFilExec, bWasSolid ) );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2146,6 +2174,7 @@ SmApiStatus SmApiFilletEdgesRolled
     if( lXSectType == 0 ) eFSGType = SM_FSG_LINEAR;
     else if( lXSectType == 2 ) eFSGType = SM_FSG_BLEND_CURVE;
 
+    const SmBoolean bWasSolid = sm_IsSolid( pBrep );
     SmFilletExecutive sFilExec( *pContext, pBrep );
     sFilExec.SetDoGlobalMerge( TRUE );
     sFilExec.SetRollRailsPastSeams( TRUE );
@@ -2158,7 +2187,7 @@ SmApiStatus SmApiFilletEdgesRolled
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+    SER( sm_FinishRounds( pBrep, sFilExec, bWasSolid ) );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2196,6 +2225,7 @@ SmApiStatus SmApiFilletEdgesSetback
     if( lXSectType == 0 ) eFSGType = SM_FSG_LINEAR;
     else if( lXSectType == 2 ) eFSGType = SM_FSG_BLEND_CURVE;
 
+    const SmBoolean bWasSolid = sm_IsSolid( pBrep );
     SmFilletExecutive sFilExec( *pContext, pBrep );
     sFilExec.SetDoGlobalMerge( TRUE );
 
@@ -2243,7 +2273,7 @@ SmApiStatus SmApiFilletEdgesSetback
 
     SER( sFilExec.DoFilleting() );
 
-    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+    SER( sm_FinishRounds( pBrep, sFilExec, bWasSolid ) );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2284,6 +2314,7 @@ SmApiStatus SmApiFilletEdgesPerEdge
     for( ULONG i = 0; i < rEdges.GetSize(); i++ )
         sRadiusTypes.Add( SM_FS_CONST_RADIUS );
 
+    const SmBoolean bWasSolid = sm_IsSolid( pBrep );
     SmFilletExecutive sFilExec( *pContext, pBrep );
     sFilExec.SetDoGlobalMerge( TRUE );
 
@@ -2295,7 +2326,7 @@ SmApiStatus SmApiFilletEdgesPerEdge
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+    SER( sm_FinishRounds( pBrep, sFilExec, bWasSolid ) );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2373,6 +2404,7 @@ SmApiStatus SmApiChamferEdgesTwoDistances
     }
 
     const SmContext* pContext = SmApiGetOrCreateContext();
+    const SmBoolean bWasSolid = sm_IsSolid( pBrep );
     SmFilletExecutive sFilExec( *pContext, pBrep );
     sFilExec.SetDoGlobalMerge( TRUE );
 
@@ -2384,7 +2416,7 @@ SmApiStatus SmApiChamferEdgesTwoDistances
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+    SER( sm_FinishRounds( pBrep, sFilExec, bWasSolid ) );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2452,6 +2484,7 @@ SmApiStatus SmApiFilletEdgesTwoDistances
         sRadiusTypes.Add( SM_FS_VARIABLE_RADIUS );
     }
 
+    const SmBoolean bWasSolid = sm_IsSolid( pBrep );
     SmFilletExecutive sFilExec( *pContext, pBrep );
     sFilExec.SetDoGlobalMerge( TRUE );
 
@@ -2463,7 +2496,7 @@ SmApiStatus SmApiFilletEdgesTwoDistances
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+    SER( sm_FinishRounds( pBrep, sFilExec, bWasSolid ) );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2503,6 +2536,7 @@ SmApiStatus SmApiVariableRadiusFillet
 
     SmLinearFilletLaw sLaw( dStartRadius, dEndRadius );
 
+    const SmBoolean bWasSolid = sm_IsSolid( pBrep );
     SmFilletExecutive sFilExec( *pContext, pBrep );
     sFilExec.SetDoGlobalMerge( TRUE );
 
@@ -2514,7 +2548,7 @@ SmApiStatus SmApiVariableRadiusFillet
 
     SER( sFilExec.DoFillet() );
 
-    pBrep->StitchAndOrient( -0.1, FALSE, NULL, NULL, sFilExec.GetOrientedSurfaces() );
+    SER( sm_FinishRounds( pBrep, sFilExec, bWasSolid ) );
 
 #ifdef SM_ASSERT_VALID
     SM_ASSERT_VALID( pBrep );
@@ -2770,7 +2804,7 @@ SmApiStatus SmApiShellBrepFull
         return SM_ERR;
 
     // The shell of a solid must be a solid.
-    if( pBrep->IsManifoldSolid() && !pWorkingResult->IsManifoldSolid() )
+    if( sm_IsSolid( pBrep ) && !sm_IsSolid( pWorkingResult ) )
     {
         delete pWorkingResult;
         return SM_ERR;

@@ -5026,6 +5026,7 @@ iDebugLevel = DebugLevel();
     // This edgeuse is 'in-between' two filletted edgeuses
     SmFilletVertex * pFV0 = new (m_pPseudoBrep) SmFilletVertex(this);
     SmEdgeuse * pSideEU = sm_FindSideEdgeuse(pConcaveEdgeuse, pCurrEU, iDebugLevel );
+    NER( pSideEU );
     lRailIndex = pConcaveSolver->FindIndexOfRailXSideEdgeuse(pSideEU);
     SmFilletEdgeuse * pNewEdgeuse = NULL;
     SER(pConcaveFG->MakeRailEdgeuse(m_pPseudoBrep,lRailIndex,pFV0,pNewEdgeuse));
@@ -5062,6 +5063,7 @@ iDebugLevel = DebugLevel();
     SmFilletVertex * pFV2 = new (m_pPseudoBrep) SmFilletVertex(this);
     pFV2->SetFilletVertexType(SM_FV_RAIL_X_EXTENDED_EDGEUSE);
     pSideEU = sm_FindSideEdgeuse(pConvexEdgeuse,pCurrEU, iDebugLevel );
+    NER( pSideEU );
     lRailIndex = pConvexSolver->FindIndexOfRailXSideEdgeuse(pSideEU);
     SER(pConvexFG->MakeRailEdgeuse(m_pPseudoBrep,lRailIndex,pFV2,pNewEdgeuse));
     pFV2->SetPointClass(SM_PC_EDGEUSE, pSideEU);
@@ -6345,6 +6347,7 @@ int iDebugLevel = 0;
       else
         { // Non-closed side edge (i.e. regular cases)
           pSideEU = sm_FindSideEdgeuse( pFilEdgeuse, pEU[ lThisRailIdx ], iDebugLevel  );
+          NER( pSideEU );
           lSolverRailIndex = pFilSolver->FindIndexOfRailXSideEdgeuse( pSideEU );
         }
 
@@ -6764,6 +6767,7 @@ SmStatus SmFilletNx1Corner::MakeCrossSectionEndTopology
 
   // the rail on the seam's side face crosses the seam
   SmEdgeuse * pSideEU   = sm_FindSideEdgeuse( pFilEdgeuse, pSeamEU, iDebugLevel );
+  NER( pSideEU );
   ULONG       lSeamRail = pFilSolver->FindIndexOfRailXSideEdgeuse( pSideEU );
   ULONG       lRunRail  = pFilSolver->FindIndexOfRailOnFace( pRunOnFace );
   if ( lSeamRail > 1 || lRunRail != 1 - lSeamRail )
@@ -7226,6 +7230,7 @@ iDebugLevel = DebugLevel();
         {
           // This edgeuse is in between two filletted edgeuses
           SmEdgeuse      * pSideEU    = sm_FindSideEdgeuse( pBaseEdgeuse1, pCurrEU, iDebugLevel );
+          NER( pSideEU );
 
           //
           SmFilletVertex * pNewSideFV = new (m_pPseudoBrep) SmFilletVertex( this );
@@ -7551,6 +7556,7 @@ iDebugLevel = DebugLevel();
         m_vVertices.Add(pFV);
 
         SmEdgeuse * pSideEU = sm_FindSideEdgeuse(pBaseEdgeuse1, pCurrEU, iDebugLevel );
+        NER( pSideEU );
         pFV->SetPointClass(SM_PC_EDGEUSE,pSideEU);
         pFV->SetFilletVertexType(SM_FV_RAIL_X_EDGEUSE);
 
@@ -9236,6 +9242,7 @@ iDebugLevel = DebugLevel();
             NER(pNextFilSolver);
             SmFilletGeom * pPrevFilletGeom = pPrevFilSolver->GetFirstFilletGeom();
             SmEdgeuse * pSideEU = sm_FindSideEdgeuse(pPrevEU,pCurrEU, iDebugLevel );
+            NER( pSideEU );
             pCurrFV->SetPointClass(SM_PC_EDGEUSE, pSideEU);
             pCurrFV->SetFilletVertexType(SM_FV_RAIL_X_EDGEUSE);
 

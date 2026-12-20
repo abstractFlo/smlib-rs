@@ -6315,8 +6315,17 @@ SmBoolean bDebugMe488 = FALSE;
           SmVertexuse *pVU      = pEU->GetVertexuse(); NER(pVU);
           pVU->m_tVertexuseType = SmLoopuse_TYPE;
 
+          // smlib-rs: the vertex goes to the loop that survives. Between two outer loops (two faces
+          // that close a body alone) that is not told by their orientations: the vertex went to the
+          // loop deleted below, and the surviving one kept the deleted edgeuse.
+          if( bSingleClosedLoopIsolated && bMergeFace )
+            {
+              pVU->m_pSorLUorEU       = pSurvLU;
+              pSurvLU->m_tLoopuseType = SmVertexuse_TYPE;
+              pSurvLU->m_pEUorVU      = pVU;
+            }
           // Turn vertex into loop vertices.
-          if(   bSingleClosedLoopIsolated
+          else if(   bSingleClosedLoopIsolated
                && pLU->GetOrientation() == SM_OT_SAME // Outer Loop
              )
             {
@@ -6341,7 +6350,14 @@ SmBoolean bDebugMe488 = FALSE;
           SmVertexuse *pVURadMate      = pEURadMate->GetVertexuse(); NER(pVURadMate);
           pVURadMate->m_tVertexuseType = SmLoopuse_TYPE;
 
-          if(  bSingleClosedLoopIsolated
+          if( bSingleClosedLoopIsolated && bMergeFace )
+            {
+              SmLoopuse *pSurvLUMate      = pSurvLU->GetOtherLoopuse();
+              pVURadMate->m_pSorLUorEU    = pSurvLUMate;
+              pSurvLUMate->m_tLoopuseType = SmVertexuse_TYPE;
+              pSurvLUMate->m_pEUorVU      = pVURadMate;
+            }
+          else if(  bSingleClosedLoopIsolated
               && pLURadMate->GetOrientation() == SM_OT_SAME
              )
             {

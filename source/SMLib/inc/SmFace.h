@@ -81,6 +81,26 @@ enum SmPrecisePropertyFlags
 };
 
 /*******************************************************************//**
+PURPOSE: Open while rounds or chamfers are made and merged into their body, in this thread.
+
+NOTES: Added in smlib-rs. The end of a small round can run beside the rim of a hole,
+    and only there SmFace::SectorClassifyCurveOn() takes "outside the hole's loop"
+    for "in the face". In a boolean the curves in question are mostly those of two
+    surfaces that all but coincide, where the same answer loses whole pieces.
+***********************************************************************/
+class SM_EXPORT SmRoundMergeScope
+{
+public:
+  SmRoundMergeScope() ;
+  ~SmRoundMergeScope() ;
+
+  SmRoundMergeScope(const SmRoundMergeScope &) = delete ;
+  SmRoundMergeScope & operator=(const SmRoundMergeScope &) = delete ;
+
+  static SmBoolean IsOpen() ;
+} ; // end class SmRoundMergeScope
+
+/*******************************************************************//**
 PURPOSE: This class represents topological faces within a Brep.
 
 NOTES: 

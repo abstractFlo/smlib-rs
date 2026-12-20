@@ -6122,6 +6122,10 @@ static SmStatus sm_SplitRail
    SmFilletVertex *& rpNewVert,    // out:
    SmFilletEdge   *& rpNewRail)    // out: Newly created 'second half' of the rail
 {
+  // smlib-rs: where the fillet rolled over a tangent edge before, the rail is new and gets its
+  // curve only with the fillet's surface, later: a cliff on the same stretch has none to split.
+  NER( pRailToSplit->GetCurve() );
+
   // locals
   SmFilletBrep   * pPseudoBrep = pFG->GetFilletSolver()->GetFilletExecutive()->GetPseudoBrep();
   SmFilletVertex * pStartVert  = (SmFilletVertex*)pRailToSplit->GetVertex();

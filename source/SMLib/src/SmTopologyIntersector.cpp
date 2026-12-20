@@ -740,22 +740,19 @@ SmBoolean bDebugMe = FALSE;
 
                     SER(m_pOther->CombineCoincidentVertices(pOtherV2,pOtherV1,pDeletedOtherEdge));
                     RemoveRelationship(pV1,pOtherV1);
-                    if (pDeletedBrepEdge && pDeletedOtherEdge)
+                    // smlib-rs: each of the two on its own, as one brep alone can lose an edge.
+                    // Its mate stayed in the maps with the pointer to the deleted edge.
+                    if (pDeletedBrepEdge)
                       {
-                        // If these are not alreday a mated pair, then calling
-                        // RemoveRelationship() can leave the maps with different
-                        // sizes, and containing stale pointers.  [B460]
-                        if ( IsMatedPair( pDeletedBrepEdge, pDeletedOtherEdge ) )
-                          { RemoveRelationship(pDeletedBrepEdge,pDeletedOtherEdge); }
-                        else
-                          {
-                            SmEdge *pMate = (SmEdge*)GetOtherMate( pDeletedBrepEdge );
-                            if ( pMate != NULL )
-                              { RemoveRelationship( pDeletedBrepEdge, pMate ); }
-                            pMate  = (SmEdge*)GetBrepMate( pDeletedOtherEdge );
-                            if ( pMate != NULL )
-                              { RemoveRelationship( pMate, pDeletedOtherEdge ); }
-                          }
+                        SmEdge *pMate = (SmEdge*)GetOtherMate( pDeletedBrepEdge );
+                        if ( pMate != NULL )
+                          { RemoveRelationship( pDeletedBrepEdge, pMate ); }
+                      }
+                    if (pDeletedOtherEdge)
+                      {
+                        SmEdge *pMate = (SmEdge*)GetBrepMate( pDeletedOtherEdge );
+                        if ( pMate != NULL )
+                          { RemoveRelationship( pMate, pDeletedOtherEdge ); }
                       }
                     rbModifiedTopology = TRUE;
                     break; // V1 has gone away break out of loop and get another V1 and test it.

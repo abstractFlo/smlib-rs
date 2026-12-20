@@ -3417,6 +3417,24 @@ void SmProtoEdge::CombineProtoEdge( SmProtoEdge *pOtherPE )
   }
   pOtherPE->m_sCoincPFs.ReSet() ;
 
+  // smlib-rs: the ProtoEdges that overlapped pOtherPE overlap this one now. They kept pOtherPE
+  // in their lists after it was deleted, and looking for a group of them read freed memory.
+  if(m_pProtoTopoMgr != NULL)
+  {
+      SmTArray<SmProtoEdge *> &rAllPEs = m_pProtoTopoMgr->GetProtoEdges();
+      for(ii=0;ii<rAllPEs.GetSize();ii++)
+      {
+          SmProtoEdge *pPE = rAllPEs[ii];
+          ULONG idx;
+          if(pPE == pOtherPE || !pPE->m_sOverlappingPEs.FindElement( pOtherPE, idx))
+            { continue; }
+          while(pPE->m_sOverlappingPEs.FindElement( pOtherPE, idx))
+            { pPE->m_sOverlappingPEs.RemoveAt(idx) ; }
+          if(pPE != this && !pPE->m_sOverlappingPEs.FindElement( this, idx))
+            { pPE->m_sOverlappingPEs.Add( this) ; }
+      }
+  }
+
 } // end SmProtoEdge::CombineProtoEdge
 
 /*******************************************************************//**

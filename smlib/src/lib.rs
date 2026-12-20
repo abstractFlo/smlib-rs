@@ -431,7 +431,8 @@ impl Brep {
         check(unsafe { ffi::cs_transform(self.mut_ptr().cast(), 0, origin.as_ptr(), x_axis.as_ptr(), y_axis.as_ptr()) })
     }
 
-    /// Rounds the edges in place.
+    /// Rounds the edges in place. Like every round and chamfer here it can leave the body
+    /// changed, open too, when it ends with an error: to go on with the body, round a copy of it.
     pub fn fillet_edges(&mut self, edges: &[EdgeHandle], radius: f64, cross_section: CrossSection, continuity: u32, thumbweight: f64) -> Result<()> {
         let raw = self.own_edges("fillet_edges", edges)?;
         check(unsafe { ffi::cs_fillet_edges(self.mut_ptr(), raw.as_ptr(), raw.len(), radius, cross_section as u32, continuity, thumbweight) })
