@@ -741,6 +741,10 @@ NOTES ---   Uses SmSurface::DropPoint with SM_SO_MINIMIZE, preserving the
             promise to discover every tied closest point or every preimage of
             the selected point.  The search domain and returned UVs use the
             natural/NURBS parameterization expected by EvaluatePoint.
+            The solver can leave the domain by a rounding error (v = -3e-33
+            on a side at 0), which SmApiEvaluateSurfacePoint and
+            SmApiEvaluateSurfaceNormal refuse: the UVs are put back onto its
+            boundary (smlib-rs).
 
 ***********************************************************************/
 SmApiStatus SmApiSurfaceClosestPoint
@@ -763,9 +767,10 @@ SmApiStatus SmApiSurfaceClosestPoint
     double dUnusedDistance = SM_BIG_DOUBLE;
     SmSolutionArray sSolutions;
 
+    const SmExtent2d sDomain = pSurface->GetNaturalUVDomain();
     SmStatus status = pSurface->DropPoint(
         crPoint,
-        pSurface->GetNaturalUVDomain(),
+        sDomain,
         NULL,
         bSuccess,
         sUnusedUV,
@@ -791,14 +796,15 @@ SmApiStatus SmApiSurfaceClosestPoint
     }
 
     SmSolution& rBestSolution = sSolutions[lBestSolution];
-    SmPoint2d sSelectedUV;
-    sSelectedUV.Set( rBestSolution.m_vStart[0], rBestSolution.m_vStart[1] );
+    const SmPoint2d sSelectedUV = sDomain.ClampPoint2d(
+        SmPoint2d( rBestSolution.m_vStart[0], rBestSolution.m_vStart[1] ) );
     rdDistance = rBestSolution.m_vStart.m_dSolutionValue;
     SER( pSurface->EvaluatePoint( sSelectedUV, rClosestPoint ) );
 
     for( ULONG ii = 0; ii < sSolutions.GetSize(); ii++ )
     {
-        SmPoint2d sUV( sSolutions[ii].m_vStart[0], sSolutions[ii].m_vStart[1] );
+        const SmPoint2d sUV = sDomain.ClampPoint2d(
+            SmPoint2d( sSolutions[ii].m_vStart[0], sSolutions[ii].m_vStart[1] ) );
         SmPoint3d sPoint;
         if( pSurface->EvaluatePoint( sUV, sPoint ) != SM_SUCCESS )
             continue;

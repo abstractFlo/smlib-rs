@@ -129,8 +129,7 @@ NVIDIA's its SMLib is based on.
     round's corner beside an edge whose curve is not a B-spline gets its face, and
     `relationship_to` sees that bodies of several pieces, or one filling the other's cavity, meet.
 
-  Results can change: volumes move by about the accuracy asked for, and by more at 1e-9 (a torus
-  was 2.4e-9 off, a hollow sphere with a 1 mm wall 4.1e-9); a partial cone or torus with an edge
+  Results can change: volumes move by about the accuracy asked for; a partial cone or torus with an edge
   shorter than 1e-5, a torus with a radius that is not positive and finite, and
   `sweep_along_planar_path` along a path in separate pieces are refused with an error;
   `relationship_to` calls two coincident bodies intersecting, not touching.
@@ -170,6 +169,18 @@ NVIDIA's its SMLib is based on.
   1981 random cuts that touch exactly, 872 came out right before and all do now. Where the tool pokes
   past the touching point by a hair, some still fail or come out wrong, as before: at 1e-9 one in
   seven, at 1e-8 and 1e-6 one to three in a hundred.
+- `Brep::volume` and `mass_properties` keep to the accuracy asked for on round faces, and mostly take
+  less time. The integration stepped across the kinks that the B-spline of a circle has at its
+  quarters, where it cannot see its error; it now goes from kink to kink. A torus was 1.8e-6 off at
+  1e-6 and is 2.2e-8 off, a hollow sphere of radius 50 with a 1 mm wall 1.0e-7 at 1e-7 and 1.4e-10.
+  Measured on one machine (fastest of 4 runs, before → after): that torus at 1e-6 42 → 15 ms, the
+  hollow sphere at 1e-7 263 → 143 ms, a bent tube at 1e-9 1789 → 1313 ms. The hollow sphere at 1e-9
+  takes longer, 300 → 586 ms: the second, finer integration that such a body needs used to fail
+  there without a word, and the volume stayed 9.4e-9 off (2.9e-12 now).
+- `Surface::closest_point` gives parameters inside the surface's domain. For a point on a side of the
+  surface they could lie outside by a rounding error (-3e-33 where the side is at 0), and
+  `Surface::normal`, `Face::normal_at_uv` and `Face::outward_normal_at_uv` refused them with
+  `SM_ERR_INVALID_INPUT`.
 - `Face::set_tag` keeps all 64 bits of the tag on Windows and in WebAssembly; the upper 32 were lost
   there without an error.
 

@@ -5887,18 +5887,21 @@ private:
     SmPoint3d          m_vOriginOfComputation;
     double             m_dFaceThickness;
     const SmPrecisePropertyLayout & m_crLayout;
+    const SmTArray<double> & m_crKinksV;       // where the surface has a kink in V, ascending (smlib-rs)
 public:
     SmODEAreaIFEO(const SmSurface & crSurface,
         const SmCurve & crUVCurve, double dMinV,
         double dIsoCurveAccuracy, SmTArray<double> * pYScale,
         const SmPoint3d & crOriginOfComputation,
-        double dFaceThickness, const SmPrecisePropertyLayout & crLayout)
+        double dFaceThickness, const SmPrecisePropertyLayout & crLayout,
+        const SmTArray<double> & crKinksV)
         : m_crSurface(crSurface), m_crUVCurve(crUVCurve),
           m_dMinV(dMinV),
           m_dIsoCurveAccuracy(dIsoCurveAccuracy),
           m_pYScale(pYScale),
           m_vOriginOfComputation(crOriginOfComputation),
-          m_dFaceThickness(dFaceThickness), m_crLayout(crLayout)
+          m_dFaceThickness(dFaceThickness), m_crLayout(crLayout),
+          m_crKinksV(crKinksV)
     {}
     virtual SmStatus Evaluate(double dT,                             // in : 
                               SmTArray<double> & rYValues,           // NotUsed: out: 
@@ -6181,14 +6184,39 @@ SmBoolean bDebugMe = FALSE;
     if (smos_Fabs(sPV[1].x) > SM_EFF_ZERO) {
         const ULONG lNumComponents = m_pYScale->GetSize();
         SmTArray<double> dY(lNumComponents,NULL,lNumComponents);
-        double dStep = sPV[0].y - m_dMinV;
-
+        const double dEndV = sPV[0].y;
+        double dFrom = m_dMinV;
         ULONG lNumOK, lNumBad;
-        // A failed inner integration is not a zero-area contribution; return
-        // the failure so callers cannot accept plausible partial properties.
-        SER(sIntegrator.RungeKuttaODEIntegrate(dY,m_dMinV,
-            sPV[0].y, m_dIsoCurveAccuracy, dStep/2.0, 0.0, lNumOK, lNumBad,
-            m_pYScale));
+
+        // From kink to kink of the surface: a step across one hides its error. The errors are
+        // measured against what is integrated so far, as in one go (smlib-rs).
+        ULONG lKink = 0;
+        while (lKink < m_crKinksV.GetSize() && m_crKinksV[lKink] <= dFrom) { lKink++; }
+        if (lKink < m_crKinksV.GetSize() && m_crKinksV[lKink] < dEndV) {
+            SmTArray<double> sScale(*m_pYScale);
+            SmTArray<double> dPartY(lNumComponents,NULL,lNumComponents);
+            dY.SetAll(0.0);
+            while (dFrom < dEndV) {
+                const SmBoolean bLast = lKink == m_crKinksV.GetSize() || m_crKinksV[lKink] >= dEndV;
+                const double dTo = bLast ? dEndV : m_crKinksV[lKink++];
+                dPartY.SetAll(0.0);
+                SER(sIntegrator.RungeKuttaODEIntegrate(dPartY,dFrom,
+                    dTo, m_dIsoCurveAccuracy, (dTo - dFrom)/2.0, 0.0, lNumOK, lNumBad,
+                    &sScale));
+                for (ULONG i=0; i<lNumComponents; i++) {
+                    dY[i] += dPartY[i];
+                    sScale[i] = smos_Max((*m_pYScale)[i], smos_Fabs(dY[i]));
+                }
+                dFrom = dTo;
+            }
+        }
+        else {
+            // A failed inner integration is not a zero-area contribution; return
+            // the failure so callers cannot accept plausible partial properties.
+            SER(sIntegrator.RungeKuttaODEIntegrate(dY,dFrom,
+                dEndV, m_dIsoCurveAccuracy, (dEndV - dFrom)/2.0, 0.0, lNumOK, lNumBad,
+                m_pYScale));
+        }
         rDyDxValues.ReSet();
         rDyDxValues.Add(0.0);
         rDyDxValues.Append(dY);
@@ -6241,6 +6269,91 @@ SmStatus SmFace::ComputePreciseProperties
 {
     return ComputePreciseProperties(eOrientation,dDesiredAccuracy,crOriginOfComputation,
         dEstimatedArea,dFaceThickness,rdDeltaArea,rdDeltaVolume,rDeltaMoments,SM_PPF_ALL);
+}
+
+/*******************************************************************//**
+PURPOSE: The knots inside the domain where the surface has a kink in the given
+    direction: where it has no continuous second derivative, so that what is
+    integrated over it, made of first derivatives, does not run on smoothly.
+    An arc of a circle has one at each quarter (smlib-rs).
+***********************************************************************/
+static SmStatus sm_FindKinks
+(
+  const SmSurface  & crSurface,   // in :
+  SmSurfParamType    eSurfParam,  // in :
+  SmTArray<double> & rKinks       // out: ascending
+)
+{
+    rKinks.ReSet();
+    if (!crSurface.IsKindOf(SmBSplineSurface_TYPE)) { return SM_SUCCESS; }
+    SmTArray<double> sKnots;
+    SmTArray<ULONG> sMultiplicities;
+    SER(crSurface.GetKnots(eSurfParam, sKnots, &sMultiplicities));
+    const ULONG lDegree = crSurface.GetDegree(eSurfParam);
+    for (ULONG k=1; k+1<sKnots.GetSize(); k++) {
+        if (sMultiplicities[k] + 1 >= lDegree) { rKinks.Add(sKnots[k]); }
+    }
+    return SM_SUCCESS;
+}
+
+/*******************************************************************//**
+PURPOSE: Add to the parameters a trim curve is integrated between those where it
+    crosses a kink of the surface in U (smlib-rs).
+
+NOTES: Looked for between one parameter and the next, where the ends lie on two
+    sides of the kink. A curve that crosses it and comes back in between is
+    left to the step control of the integrator.
+***********************************************************************/
+static SmStatus sm_AddCrossings
+(
+  const SmCurve          & crUVCurve,    // in : trim curve
+  const SmTArray<double> & crKinksU,     // in : ascending
+  double                   dTolU,        // in : how close to a kink is on it
+  SmTArray<double>       & rParameters,  // in/out: ascending
+  SmTArray<SmBoolean>    & rIsCrossing   // out: which of them were added
+)
+{
+    rIsCrossing.SetSize(rParameters.GetSize());
+    rIsCrossing.SetAll(FALSE);
+    if (crKinksU.GetSize() == 0) { return SM_SUCCESS; }
+    rIsCrossing.ReSet();
+    static constexpr ULONG kMaxIterations = 60;
+    SmTArray<double> sAll;
+    SmPoint3d sPoint;
+    for (ULONG i=0; i<rParameters.GetSize(); i++) {
+        sAll.Add(rParameters[i]);
+        rIsCrossing.Add(FALSE);
+        if (i+1 == rParameters.GetSize()) { break; }
+        SER(crUVCurve.EvaluatePoint(rParameters[i], sPoint));
+        const double dStartU = sPoint.x;
+        SER(crUVCurve.EvaluatePoint(rParameters[i+1], sPoint));
+        const double dEndU = sPoint.x;
+        for (ULONG kk=0; kk<crKinksU.GetSize(); kk++) {
+            const double dKink = crKinksU[dStartU < dEndU ? kk : crKinksU.GetSize()-1-kk];
+            double dLow = rParameters[i], dHigh = rParameters[i+1];
+            double dLowOff = dStartU - dKink, dHighOff = dEndU - dKink;
+            if (smos_Fabs(dLowOff) <= dTolU || smos_Fabs(dHighOff) <= dTolU
+                || (dLowOff < 0.0) == (dHighOff < 0.0)) { continue; }
+
+            // by the secant, exact at once on a line, and every third time by halves
+            double dCrossing = dLow;
+            for (ULONG n=0; n<kMaxIterations; n++) {
+                dCrossing = n%3 == 2 ? 0.5*(dLow + dHigh)
+                                     : dLow + (dHigh - dLow)*dLowOff/(dLowOff - dHighOff);
+                SER(crUVCurve.EvaluatePoint(dCrossing, sPoint));
+                const double dOff = sPoint.x - dKink;
+                if (smos_Fabs(dOff) <= dTolU) { break; }
+                if ((dOff < 0.0) == (dLowOff < 0.0)) { dLow = dCrossing; dLowOff = dOff; }
+                else { dHigh = dCrossing; dHighOff = dOff; }
+            }
+            if (sAll.GetLast() < dCrossing && dCrossing < rParameters[i+1]) {
+                sAll.Add(dCrossing);
+                rIsCrossing.Add(TRUE);
+            }
+        }
+    }
+    rParameters = sAll;
+    return SM_SUCCESS;
 }
 
 /*******************************************************************//**
@@ -6364,6 +6477,11 @@ SmStatus SmFace::ComputePreciseProperties
         dSign = -1.0;
     }
 
+    SmTArray<double> sKinksU, sKinksV;
+    SER(sm_FindKinks(*GetSurface(), SM_SP_U, sKinksU));
+    SER(sm_FindKinks(*GetSurface(), SM_SP_V, sKinksV));
+    const double dTolU = GetSurface()->GetNaturalUVDomain().GetSize().x * 1.0e-12;
+
     ULONG lEdgeIndex = 0;
     for (ULONG i=0; i<sLoops.GetSize(); i++) {
         for (ULONG k=0; k<sLoops[i]; k++) {
@@ -6394,7 +6512,7 @@ SmBoolean bDebugMe = FALSE;
             }
 
             SmODEAreaIFEO sAreaEval(*this->GetSurface(),*pBSC,GetUVDomain().GetMin().y,
-                dDesiredAccuracy/10.0,&yscale,crOriginOfComputation,dFaceThickness,sLayout);
+                dDesiredAccuracy/10.0,&yscale,crOriginOfComputation,dFaceThickness,sLayout,sKinksV);
             static constexpr ULONG kTrimCurveMaxStep = 10000; // the default of SmODEIntegrator
             SmODEIntegrator sODE(sAreaEval, kTrimCurveMaxStep);
             SmExtent1d sIvl = pBSC->GetNaturalInterval();
@@ -6402,9 +6520,11 @@ SmBoolean bDebugMe = FALSE;
 
             // Integrate each knot span of the natural interval separately: the RK error
             // estimate assumes a smooth integrand, so a step across a knot can hide a
-            // large error.
+            // large error. So does one across a kink of the surface (smlib-rs).
             SmTArray<double> sKnots;
             SER(pBSC->GetKnots(sKnots, NULL, &sIvl));
+            SmTArray<SmBoolean> sIsCrossing;
+            SER(sm_AddCrossings(*pBSC, sKinksU, dTolU, sKnots, sIsCrossing));
 
             // Each knot span is integrated by sm_IntegrateSpanWithBisection: a coarse
             // first step, a finer one, then bisection of the interval, each part with
@@ -6413,10 +6533,18 @@ SmBoolean bDebugMe = FALSE;
             // zero/partial properties, hiding a numerical failure as a valid zero.
             SmTArray<double> dY(lNumComponents,NULL,lNumComponents);
             dY.SetAll(0.0);
+            SmTArray<double> sSpanY(dY), sSpanScale(yscale);
             for (ULONG iSpan = 0; iSpan + 1 < sKnots.GetSize(); iSpan++)
             {
-                SER(sm_IntegrateSpanWithBisection(sODE, dY, sKnots[iSpan], sKnots[iSpan+1],
-                    dDesiredAccuracy/10.0, &yscale, kTrimCurveMaxStep, 0));
+                // from a crossing on the errors are measured against what the knot span of the
+                // curve has so far, as in one go (smlib-rs)
+                if (!sIsCrossing[iSpan]) { sSpanY.SetAll(0.0); }
+                for (ULONG q=0; q<lNumComponents; q++) { sSpanScale[q] = smos_Max(yscale[q], smos_Fabs(sSpanY[q])); }
+                SmTArray<double> sPartY(lNumComponents,NULL,lNumComponents);
+                sPartY.SetAll(0.0);
+                SER(sm_IntegrateSpanWithBisection(sODE, sPartY, sKnots[iSpan], sKnots[iSpan+1],
+                    dDesiredAccuracy/10.0, &sSpanScale, kTrimCurveMaxStep, 0));
+                for (ULONG q=0; q<lNumComponents; q++) { sSpanY[q] += sPartY[q]; dY[q] += sPartY[q]; }
             }
             SM_REF2(lNumOK, lNumBad);
 

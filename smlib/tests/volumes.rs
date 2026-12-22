@@ -96,6 +96,25 @@ fn thin_walls_keep_the_accuracy() {
     thread::bury();
 }
 
+/// The b-spline of a circle has a kink at each quarter, and the integration stepped across it without
+/// seeing its error: a torus was 1.7e-4 off at 1e-4 and 1.8e-6 at 1e-6. Finer than 1e-9 it failed on
+/// some faces, and a hollow sphere of radius 50 with a 1 mm wall stayed 9.4e-9 off at 1e-9.
+#[test]
+fn quarters_of_a_circle_keep_the_accuracy() {
+    thread::start();
+    let torus = create_torus([0.0; 3], 10.0, 3.0).unwrap();
+    let exact = 2.0 * PI * PI * 10.0 * 9.0;
+    for accuracy in [1e-4, 1e-6] {
+        let error = relative_error(torus.volume(accuracy).unwrap(), exact);
+        assert!(error < 0.2 * accuracy, "{error:e} off at {accuracy:e}");
+    }
+    let ball = boolean_difference(create_sphere([0.0; 3], 50.0).unwrap(), create_sphere([0.0; 3], 49.0).unwrap()).unwrap();
+    let error = relative_error(ball.volume(1e-9).unwrap(), 4.0 / 3.0 * PI * (50.0f64.powi(3) - 49.0f64.powi(3)));
+    assert!(error < 1e-9, "{error:e} off at 1e-9");
+    drop((torus, ball));
+    thread::bury();
+}
+
 /// Without an origin, the moments are about the centroid: shifted there from one integration, they
 /// are those of a second integration about the centroid, and the closed forms.
 #[test]
