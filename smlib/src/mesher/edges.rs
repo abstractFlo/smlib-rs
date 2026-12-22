@@ -2,7 +2,7 @@
 //! The samples along each edge, taken once for both of its faces: fine enough for the curve's
 //! chord and angle, and for the steps each face's mesh takes across it.
 
-use super::chart::Side;
+use super::chart::{Chart, Side};
 use super::{FaceNeeds, Limits};
 use crate::analytic::{cross, dot, length, subtract};
 use crate::{Edge, Face, Point, Vector, Vertex};
@@ -13,6 +13,9 @@ use std::collections::HashMap;
 const EDGE_SAMPLES: usize = 20_000;
 /// halvings of one stretch of an edge, at most
 const DEPTH: u32 = 30;
+
+/// where between the ends of a stretch, beside its middle, the curve is held against the chord
+const OFF_MIDDLE: [f64; 4] = [0.25, 1.0 / 3.0, 2.0 / 3.0, 0.75];
 
 /// An edge's samples in the order of its parameter: indices into the mesh's points, and their
 /// parameters in those of its faces that have the edge for a side of their domain.
@@ -28,6 +31,13 @@ fn is_too_short_to_bend(start: Point, middle: Point, end: Point, limits: &Limits
     length(subtract(middle, start)) + length(subtract(end, middle)) < limits.shortest_bent
 }
 
+/// How far a point lies off the chord from `start` to `end`.
+fn distance_from_chord(point: Point, start: Point, end: Point) -> f64 {
+    let chord = subtract(end, start);
+    let (span, to_point) = (length(chord), subtract(point, start));
+    if span > 0.0 { length(cross(to_point, chord)) / span } else { length(to_point) }
+}
+
 /// Whether the curve from `start` over `middle` to `end` needs a sample between them: for its chord
 /// and angle, or for a face along it whose parameters it crosses in larger steps than that face's
 /// mesh takes.
@@ -35,15 +45,11 @@ pub(super) fn needs_split(start: Point, middle: Point, end: Point, limits: &Limi
     if is_too_short_to_bend(start, middle, end, limits) {
         return false;
     }
-    let chord = subtract(end, start);
-    let span = length(chord);
-    let to_middle = subtract(middle, start);
-    let off = if span > 0.0 { length(cross(to_middle, chord)) / span } else { length(to_middle) };
-    if off > limits.chord {
+    if distance_from_chord(middle, start, end) > limits.chord {
         return true;
     }
     // the curve turns about twice the angle between its two half chords
-    let after = subtract(end, middle);
+    let (to_middle, after) = (subtract(middle, start), subtract(end, middle));
     let (first, second) = (length(to_middle), length(after));
     if first > 0.0 && second > 0.0 && 2.0 * (dot(to_middle, after) / (first * second)).clamp(-1.0, 1.0).acos() > limits.curve_angle {
         return true;
@@ -125,6 +131,14 @@ impl EdgeWalk<'_, '_> {
             // a curve that swings to both sides of its chord shows it only at its quarters
             let (quarter, three_quarters) = (at(0.25)?, at(0.75)?);
             split = needs_split(start.1, quarter.1, middle.1, self.limits, self.around) || needs_split(middle.1, three_quarters.1, end.1, self.limits, self.around);
+        }
+        let is_beside_free_form = || self.around.iter().any(|needs| matches!(needs.chart, Chart::Free(_)));
+        if !split && is_beside_free_form() && !is_too_short_to_bend(start.1, middle.1, end.1, self.limits) {
+            // where a curve bends more towards one end, it strays most from its chord off its middle;
+            // the lines and circles between planes and rounds do not
+            for share in OFF_MIDDLE {
+                split |= distance_from_chord(at(share)?.1, start.1, end.1) > self.limits.chord;
+            }
         }
         if depth < DEPTH && split {
             self.refine(start, middle, depth + 1, samples)?;

@@ -273,6 +273,39 @@ fn meshes_a_face_along_a_cusp() {
     thread::bury();
 }
 
+/// A wall over a free curve bends more towards one end of a stretch than towards the other, and its
+/// parameters lie unevenly. The mesher held an edge against its chord in the middle of a stretch alone, and
+/// a triangle against a point of the wall that was not the nearest: beside such a stretch it went on adding
+/// points, until they fell together as the mesh holds them (f32), or left the body to SMLib.
+#[test]
+fn meshes_walls_over_uneven_curves() {
+    thread::start();
+    let closed_by_a_line: [&[[f64; 2]]; 3] = [
+        &[[27.9, 1.2], [7.9, 19.7], [-5.2, 8.2], [-24.9, -9.7], [-1.6, -35.4], [19.4, -17.1]],
+        &[[24.9, 11.1], [10.5, 17.6], [-3.0, 33.7], [-23.5, 16.8], [-13.4, -2.4], [-8.7, -17.2], [1.4, -8.8], [28.2, -24.0]],
+        &[[21.8, 9.3], [-8.4, 20.9], [-8.6, 3.8], [-25.9, -27.8], [20.8, -14.5]],
+    ];
+    let back_to_the_first: [&[[f64; 2]]; 4] = [
+        &[[19.6, 4.6], [5.2, 9.2], [-11.2, 10.1], [-17.3, -3.4], [-1.9, -14.4], [22.1, -26.1], [19.6, 4.6]],
+        &[[34.7, 1.9], [15.1, 14.9], [-1.6, 15.8], [-6.5, 6.6], [-8.5, 2.7], [-27.5, -24.8], [-3.5, -17.7], [5.1, -15.5], [12.3, -7.2], [34.7, 1.9]],
+        &[[21.4, 2.5], [21.5, 28.3], [-0.4, 10.0], [-8.9, 15.2], [-18.3, -0.3], [-16.1, -15.6], [-3.6, -8.9], [6.1, -13.3], [29.5, -22.7], [21.4, 2.5]],
+        &[[21.1, 4.5], [15.2, 16.9], [4.2, 26.9], [-13.2, 21.0], [-8.6, -0.4], [-31.1, -18.8], [-5.4, -17.0], [10.5, -24.0], [23.7, -13.7], [21.1, 4.5]],
+    ];
+    for points in closed_by_a_line.into_iter().chain(back_to_the_first) {
+        let points: Vec<[f64; 3]> = points.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+        let (first, last) = (points[0], points[points.len() - 1]);
+        let mut outline = vec![create_curve_interp(&points, 1).unwrap()];
+        if first != last {
+            outline.push(create_line_segment(last, first).unwrap());
+        }
+        let wall = linear_sweep(&outline, [0.0, 0.0, 1.0], 10.0, true).unwrap();
+        for (chord, angle_deg) in [(0.2, 20.0), (0.05, 10.0), (0.02, 6.0), (0.01, 5.0)] {
+            assert_faithful(&format!("the wall from {first:?}"), &wall, chord, angle_deg, 0.02);
+        }
+    }
+    thread::bury();
+}
+
 /// Single faces of vases that run out to a tip, each closed by itself from behind
 /// (tessellation/README.md): the mesher gave them up, or filled the tip with thousands of points.
 #[test]

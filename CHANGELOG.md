@@ -19,8 +19,9 @@ NVIDIA's its SMLib is based on.
   surfaces of revolution and of extrusion). A free-form face starts from a grid of points as close
   as the surface bends there and wider where it runs flat, and its edges are sampled as finely as
   the faces' normals turn along them; a triangle that lies turned over across a tight bend is split
-  until it lies right. An edge that comes to a stop and turns round (a cusp), and a face that runs
-  out to a tip, are meshed up to a thousandth of the chord. A whole sphere is meshed in two
+  until it lies right. A wall over a curve that bends unevenly keeps to the chord all along it, also
+  where the curve strays furthest off the middle of a stretch. An edge that comes to a stop and turns
+  round (a cusp), and a face that runs out to a tip, are meshed up to a thousandth of the chord. A whole sphere is meshed in two
   halves, split along the great circle through its seam, each seen from the middle of the other; a
   free-form face with a side that shrinks to a point (a profile turned about an axis it touches,
   at either end or both) meets it in a pole. A body goes to SMLib, with the same result as before,

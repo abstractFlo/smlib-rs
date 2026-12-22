@@ -75,6 +75,11 @@ const SHRUNK: f64 = 1e-6;
 
 /// Newton steps that bring a point's parameters onto it, at most
 const NEWTON_STEPS: usize = 12;
+/// Newton steps toward the point of a surface nearest to a triangle's, at most: from the parameters in the
+/// middle of the triangle it can lie well off to the side, where the surface's points lie unevenly
+const NEAREST_STEPS: usize = 5;
+/// a step that leaves more than this share of the distance does not lead on
+const HARDLY_NEARER: f64 = 0.999;
 
 impl<'body> FreeForm<'body> {
     fn new(face: &Face<'body>) -> Option<FreeForm<'body>> {
@@ -295,6 +300,26 @@ impl<'body> FreeForm<'body> {
         Some([0, 1].map(|axis| if self.periods[axis] > 0.0 { at[axis] + step[axis] } else { (at[axis] + step[axis]).clamp(self.low[axis], self.high[axis]) }))
     }
 
+    /// How far `point` lies from the surface, or any distance up to `enough` where it lies no further:
+    /// Newton steps from `at`, where the surface is `off` away. Each comes to a point of the surface, so
+    /// that none lies nearer than the surface does.
+    fn distance(&self, point: Point, at: [f64; 2], off: f64, enough: f64) -> f64 {
+        let (mut at, mut nearest) = (at, off);
+        for _ in 0..NEAREST_STEPS {
+            let Some(closer) = self.step_toward(point, at) else { break };
+            let off = length(subtract(self.point(closer), point));
+            // hardly nearer: that is the distance, or the step went astray; a NaN is no nearer either
+            if off.is_nan() || off >= HARDLY_NEARER * nearest {
+                break;
+            }
+            (at, nearest) = (closer, off);
+            if nearest <= enough {
+                break;
+            }
+        }
+        nearest
+    }
+
     /// The parameters of a point on the surface near `guess`, and how far the point lies from where
     /// they put it; Newton steps on the distance from `guess`.
     fn project(&self, point: Point, guess: [f64; 2]) -> Option<([f64; 2], f64)> {
@@ -510,9 +535,8 @@ impl<'body> Chart<'body> {
 
     /// How far `linear`, a point of a triangle at `at` in the chart, lies from the surface, or any
     /// distance up to `enough` where it lies no further: from the shape where it is analytic; where it
-    /// is free-form, from the surface's point at `at` where that is near enough, else from the one a
-    /// Newton step on from `at` toward it (the point at `at` itself lies off to the side where the
-    /// parametrization is uneven). Each is a point of the surface, so neither lies nearer than it.
+    /// is free-form, from the surface's point at `at` where that is near enough, else from the nearest
+    /// one (the point at `at` itself lies off to the side where the parametrization is uneven).
     pub(super) fn deviation(&self, at: [f64; 2], linear: Point, enough: f64) -> f64 {
         match self {
             Chart::Own(shape) => shape.distance(linear),
@@ -522,7 +546,7 @@ impl<'body> Chart<'body> {
                 if at_parameters <= enough {
                     return at_parameters;
                 }
-                free.step_toward(linear, at).map_or(at_parameters, |closer| length(subtract(free.point(closer), linear)).min(at_parameters))
+                free.distance(linear, at, at_parameters, enough)
             }
         }
     }
