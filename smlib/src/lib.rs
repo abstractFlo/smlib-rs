@@ -9,24 +9,29 @@
 //!   several threads share a body behind a `Mutex`, and copy it under it.
 //! - A body is freed by the thread that built it: dropped elsewhere it waits in that thread's
 //!   graveyard until the thread calls [`thread::bury`] (between jobs).
+//! - A thread's context goes only when no body or curve needs it any more ([`thread::end`]).
 //!
 //! # Safety
 //!
 //! Every `unsafe { ffi::cs_*(..) }` call here keeps one contract with the shim: a body, curve or
 //! mesh pointer comes from the `NonNull` of a live owner borrowed for the call (`&self` or
-//! `&mut self` where SMLib changes it), a face, edge, vertex or surface pointer from a handle whose
-//! lifetime ties it to its body, out-parameters are locals, and arrays go in as a slice's pointer
-//! with that slice's own length. An owner frees its pointer exactly once, in `Drop` on its own
+//! `&mut self` where SMLib changes it), a face, edge, vertex or surface pointer from a borrow whose
+//! lifetime ties it to its body, or from a [`FaceHandle`] or [`EdgeHandle`] found among the body's
+//! own faces or edges just before the call (`own_faces`, `own_edges`), out-parameters are locals,
+//! and arrays go in as a slice's pointer with that slice's own length, arrays that share one length
+//! only after `same_length` compared them. An owner frees its pointer exactly once, in `Drop` on its own
 //! thread (or through the graveyard), and `into_raw` forgets it when SMLib took it over. Unsafe
 //! code that relies on more than that says so in a `SAFETY:` comment of its own.
 
 mod analytic;
+mod contexts;
 mod mesher;
 
 pub use analytic::{Analytic, Frame};
+use contexts::Contexts;
 use smlib_sys as ffi;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 use std::os::raw::c_int;
@@ -80,21 +85,42 @@ fn bounds_of(values: [f64; 6]) -> Bounds {
     ([values[0], values[1], values[2]], [values[3], values[4], values[5]])
 }
 
+/// How many items a list function of the shim counted. It fails only where memory runs out, which
+/// is a panic here, as it is in Rust's own collections.
+fn counted(count: usize) -> usize {
+    assert!(count != ffi::CS_LIST_FAILED, "{}", last_error(-1));
+    count
+}
+
 /// The two-call list pattern of the shim: the count first, then the items (the shim writes at
 /// most `capacity` of them and answers how many there are).
 fn list<T>(fetch: impl Fn(*mut *mut T, usize) -> usize) -> Vec<*mut T> {
-    let count = fetch(ptr::null_mut(), 0);
+    let count = counted(fetch(ptr::null_mut(), 0));
     let mut items = vec![ptr::null_mut(); count];
     if count > 0 {
-        let written = fetch(items.as_mut_ptr(), count);
+        let written = counted(fetch(items.as_mut_ptr(), count));
         items.truncate(written);
     }
     items
 }
 
-enum Grave {
+/// Lists of which the shim takes one length, all as long as the first.
+fn same_length(operation: &str, expected: usize, lists: &[(&str, usize)]) -> Result<()> {
+    match lists.iter().find(|(_, length)| *length != expected) {
+        None => Ok(()),
+        Some((what, length)) => Err(Error::new(format!("{operation}: {length} {what} where {expected} are needed"))),
+    }
+}
+
+enum Buried {
     Brep(*mut ffi::CsBrep),
     Curve(*mut ffi::CsCurve),
+}
+
+/// What waits to be freed, and the contexts it needs until then.
+struct Grave {
+    buried: Buried,
+    contexts: Contexts,
 }
 
 // SAFETY: a grave is only moved, never used, until bury() frees it on the thread it belongs to
@@ -115,10 +141,19 @@ pub mod thread {
         unsafe { ffi::cs_thread_start() }
     }
 
-    /// Ends this thread's context: only once every body it built is gone.
-    pub fn end() {
+    /// Ends this thread's context, after a [`bury`]. Refused with an error, the context left as it
+    /// is, while a body or curve that this thread built, used or changed still lives in any thread:
+    /// it may point into the context.
+    pub fn end() -> Result<()> {
         bury();
-        unsafe { ffi::cs_thread_end() }
+        let holders = contexts::holders_of_current();
+        if holders > 0 {
+            return Err(Error::new(format!("thread::end: {holders} bodies or curves of this thread still live")));
+        }
+        // SAFETY: nothing that could point into the context is left, and what comes to be from here
+        // on makes a new one
+        unsafe { ffi::cs_thread_end() };
+        Ok(())
     }
 
     /// Frees what other threads dropped of the bodies this thread built.
@@ -128,11 +163,12 @@ pub mod thread {
             graveyard.as_mut().and_then(|all| all.remove(&std::thread::current().id())).unwrap_or_default()
         };
         let count = graves.len();
-        for grave in graves {
-            match grave {
-                Grave::Brep(raw) => unsafe { ffi::cs_brep_free(raw) },
-                Grave::Curve(raw) => unsafe { ffi::cs_curve_free(raw) },
+        for Grave { buried, contexts } in graves {
+            match buried {
+                Buried::Brep(raw) => unsafe { ffi::cs_brep_free(raw) },
+                Buried::Curve(raw) => unsafe { ffi::cs_curve_free(raw) },
             }
+            drop(contexts);
         }
         count
     }
@@ -145,6 +181,7 @@ pub mod thread {
 pub struct Brep {
     raw: NonNull<ffi::CsBrep>,
     owner: ThreadId,
+    contexts: Contexts,
 }
 
 // SAFETY: one thread at a time uses a body (not Sync); Drop frees it on the thread that built it
@@ -156,7 +193,7 @@ impl Drop for Brep {
         if std::thread::current().id() == self.owner {
             unsafe { ffi::cs_brep_free(self.raw.as_ptr()) }
         } else {
-            send_to_grave(self.owner, Grave::Brep(self.raw.as_ptr()));
+            send_to_grave(self.owner, Grave { buried: Buried::Brep(self.raw.as_ptr()), contexts: std::mem::take(&mut self.contexts) });
         }
     }
 }
@@ -174,22 +211,46 @@ fn made(status: c_int, raw: *mut ffi::CsBrep) -> Result<Brep> {
 
 impl Brep {
     fn from_raw(raw: *mut ffi::CsBrep) -> Option<Brep> {
-        NonNull::new(raw).map(|raw| Brep { raw, owner: std::thread::current().id() })
+        NonNull::new(raw).map(|raw| Brep { raw, owner: std::thread::current().id(), contexts: Contexts::current() })
+    }
+
+    /// The body, made out of something that needs `contexts`.
+    fn holding(self, contexts: &Contexts) -> Brep {
+        self.contexts.join(contexts);
+        self
     }
 
     fn ptr(&self) -> *const ffi::CsBrep {
+        self.contexts.touch();
         self.raw.as_ptr()
     }
 
     fn mut_ptr(&mut self) -> *mut ffi::CsBrep {
+        self.contexts.touch();
         self.raw.as_ptr()
     }
 
-    /// Gives up ownership: the kernel consumed the body.
-    fn into_raw(self) -> *mut ffi::CsBrep {
+    /// Gives up ownership: the kernel consumes the body. What comes of it needs its contexts.
+    fn into_raw(mut self) -> (*mut ffi::CsBrep, Contexts) {
         let raw = self.raw.as_ptr();
+        let contexts = std::mem::take(&mut self.contexts);
         std::mem::forget(self);
-        raw
+        (raw, contexts)
+    }
+
+    /// The edges' pointers, once each is found among the body's edges: a handle may be older than
+    /// the body's last change, or another body's.
+    fn own_edges(&self, operation: &str, edges: &[EdgeHandle]) -> Result<Vec<*mut ffi::CsEdge>> {
+        let own: HashSet<_> = list(|items, capacity| unsafe { ffi::cs_brep_edges(self.ptr(), items, capacity) }).into_iter().collect();
+        let mine = |edge: &EdgeHandle| own.contains(&edge.0).then_some(edge.0);
+        edges.iter().map(mine).collect::<Option<_>>().ok_or_else(|| Error::new(format!("{operation}: an edge that is not one of the body's (any more)")))
+    }
+
+    /// The faces' pointers, checked as `own_edges` checks edges.
+    fn own_faces(&self, operation: &str, faces: &[FaceHandle]) -> Result<Vec<*mut ffi::CsFace>> {
+        let own: HashSet<_> = list(|items, capacity| unsafe { ffi::cs_brep_faces(self.ptr(), items, capacity) }).into_iter().collect();
+        let mine = |face: &FaceHandle| own.contains(&face.0).then_some(face.0);
+        faces.iter().map(mine).collect::<Option<_>>().ok_or_else(|| Error::new(format!("{operation}: a face that is not one of the body's (any more)")))
     }
 
     /// A pointer that names this body while it lives (for caches keyed by body).
@@ -225,15 +286,15 @@ impl Brep {
     }
 
     pub fn face_count(&self) -> usize {
-        unsafe { ffi::cs_brep_faces(self.ptr(), ptr::null_mut(), 0) }
+        counted(unsafe { ffi::cs_brep_faces(self.ptr(), ptr::null_mut(), 0) })
     }
 
     pub fn edge_count(&self) -> usize {
-        unsafe { ffi::cs_brep_edges(self.ptr(), ptr::null_mut(), 0) }
+        counted(unsafe { ffi::cs_brep_edges(self.ptr(), ptr::null_mut(), 0) })
     }
 
     pub fn vertex_count(&self) -> usize {
-        unsafe { ffi::cs_brep_vertices(self.ptr(), ptr::null_mut(), 0) }
+        counted(unsafe { ffi::cs_brep_vertices(self.ptr(), ptr::null_mut(), 0) })
     }
 
     pub fn bounding_box(&self, tight: bool) -> Result<Bounds> {
@@ -333,9 +394,10 @@ impl Brep {
     /// stitching loose faces (`samples` points an open edge is tried at, 100 in usd-brep's
     /// binding): the faces it turned.
     pub fn unify_normals(&mut self, start: FaceHandle, samples: u32) -> Result<Vec<FaceHandle>> {
+        let start = self.own_faces("unify_normals", &[start])?;
         let mut flipped = vec![ptr::null_mut(); self.face_count()];
         let mut count = 0usize;
-        check(unsafe { ffi::cs_unify_normals(self.mut_ptr(), start.0, samples, flipped.as_mut_ptr(), flipped.len(), &mut count) })?;
+        check(unsafe { ffi::cs_unify_normals(self.mut_ptr(), start[0], samples, flipped.as_mut_ptr(), flipped.len(), &mut count) })?;
         flipped.truncate(count);
         Ok(flipped.into_iter().map(FaceHandle).collect())
     }
@@ -369,9 +431,9 @@ impl Brep {
         check(unsafe { ffi::cs_transform(self.mut_ptr().cast(), 0, origin.as_ptr(), x_axis.as_ptr(), y_axis.as_ptr()) })
     }
 
-    /// Rounds the edges (pointers of this body) in place.
+    /// Rounds the edges in place.
     pub fn fillet_edges(&mut self, edges: &[EdgeHandle], radius: f64, cross_section: CrossSection, continuity: u32, thumbweight: f64) -> Result<()> {
-        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        let raw = self.own_edges("fillet_edges", edges)?;
         check(unsafe { ffi::cs_fillet_edges(self.mut_ptr(), raw.as_ptr(), raw.len(), radius, cross_section as u32, continuity, thumbweight) })
     }
 
@@ -380,7 +442,7 @@ impl Brep {
     /// the fillet, which the round then swallows. For a second try where `fillet_edges` fails, on a
     /// copy of the body as it was before that (a failed fillet does not leave it exactly as it was).
     pub fn fillet_edges_rolled(&mut self, edges: &[EdgeHandle], radius: f64, cross_section: CrossSection, continuity: u32, thumbweight: f64) -> Result<()> {
-        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        let raw = self.own_edges("fillet_edges_rolled", edges)?;
         check(unsafe { ffi::cs_fillet_edges_rolled(self.mut_ptr(), raw.as_ptr(), raw.len(), radius, cross_section as u32, continuity, thumbweight) })
     }
 
@@ -388,14 +450,16 @@ impl Brep {
     /// set back: its patch starts `setback` along each edge from the vertex instead of where the
     /// rails cross, a larger and smoother corner. A `setback` of 0 is `fillet_edges`.
     pub fn fillet_edges_setback(&mut self, edges: &[EdgeHandle], radius: f64, cross_section: CrossSection, continuity: u32, thumbweight: f64, setback: f64) -> Result<()> {
-        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        let raw = self.own_edges("fillet_edges_setback", edges)?;
         check(unsafe {
             ffi::cs_fillet_edges_setback(self.mut_ptr(), raw.as_ptr(), raw.len(), radius, cross_section as u32, continuity, thumbweight, setback)
         })
     }
 
+    /// Rounds or chamfers the edges in place, each with a radius and a cross-section of its own.
     pub fn fillet_edges_per_edge(&mut self, edges: &[EdgeHandle], radii: &[f64], cross_sections: &[CrossSection], continuity: u32, thumbweight: f64) -> Result<()> {
-        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        same_length("fillet_edges_per_edge", edges.len(), &[("radii", radii.len()), ("cross sections", cross_sections.len())])?;
+        let raw = self.own_edges("fillet_edges_per_edge", edges)?;
         // SmFilletSurfaceGeneratorType counts from SM_FSG_UNKNOWN (0): linear 1, circular 2, blend 3,
         // one more than the xsect_type of fillet_edges
         let sections: Vec<i32> = cross_sections.iter().map(|section| *section as i32 + 1).collect();
@@ -405,13 +469,16 @@ impl Brep {
     }
 
     pub fn variable_radius_fillet(&mut self, edges: &[EdgeHandle], start_radius: f64, end_radius: f64, cross_section: CrossSection, continuity: u32) -> Result<()> {
-        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
+        let raw = self.own_edges("variable_radius_fillet", edges)?;
         check(unsafe { ffi::cs_variable_radius_fillet(self.mut_ptr(), raw.as_ptr(), raw.len(), start_radius, end_radius, cross_section as u32, continuity) })
     }
 
+    /// Chamfers the edges in place, each edge's reference face set back by `first` and its other face
+    /// by `second`.
     pub fn chamfer_two_distances(&mut self, edges: &[EdgeHandle], reference_faces: &[FaceHandle], first: &[f64], second: &[f64]) -> Result<()> {
-        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
-        let faces: Vec<_> = reference_faces.iter().map(|face| face.0).collect();
+        same_length("chamfer_two_distances", edges.len(), &[("reference faces", reference_faces.len()), ("first distances", first.len()), ("second distances", second.len())])?;
+        let raw = self.own_edges("chamfer_two_distances", edges)?;
+        let faces = self.own_faces("chamfer_two_distances", reference_faces)?;
         check(unsafe { ffi::cs_chamfer_two_distances(self.mut_ptr(), raw.as_ptr(), faces.as_ptr(), raw.len(), first.as_ptr(), second.as_ptr()) })
     }
 
@@ -419,11 +486,9 @@ impl Brep {
     /// `second` all along the edge, also where the angle between them changes along it: a blend
     /// curve tangent to both faces (G1, or G2/G3 by `continuity`). Any edge between two faces.
     pub fn fillet_two_distances(&mut self, edges: &[EdgeHandle], reference_faces: &[FaceHandle], first: &[f64], second: &[f64], continuity: u32, thumbweight: f64) -> Result<()> {
-        if reference_faces.len() != edges.len() || first.len() != edges.len() || second.len() != edges.len() {
-            return Err(Error::new("fillet_two_distances: one face and two distances per edge"));
-        }
-        let raw: Vec<_> = edges.iter().map(|edge| edge.0).collect();
-        let faces: Vec<_> = reference_faces.iter().map(|face| face.0).collect();
+        same_length("fillet_two_distances", edges.len(), &[("reference faces", reference_faces.len()), ("first distances", first.len()), ("second distances", second.len())])?;
+        let raw = self.own_edges("fillet_two_distances", edges)?;
+        let faces = self.own_faces("fillet_two_distances", reference_faces)?;
         check(unsafe { ffi::cs_fillet_two_distances(self.mut_ptr(), raw.as_ptr(), faces.as_ptr(), raw.len(), first.as_ptr(), second.as_ptr(), continuity, thumbweight) })
     }
 
@@ -439,7 +504,8 @@ impl Brep {
 
     /// The face pulled into a point, its neighbours meeting there.
     pub fn squeeze_face(&mut self, face: FaceHandle, tolerance: f64) -> Result<()> {
-        check(unsafe { ffi::cs_squeeze_face(self.mut_ptr(), face.0, tolerance) })
+        let faces = self.own_faces("squeeze_face", &[face])?;
+        check(unsafe { ffi::cs_squeeze_face(self.mut_ptr(), faces[0], tolerance) })
     }
 
     /// The faces moved out of the body by `distance` (negative: into it) and then by `movement`,
@@ -449,7 +515,7 @@ impl Brep {
     /// outside its face, it answers success with a body that is not sound, so check the result
     /// (`is_manifold_solid`, its volume against a mesh of it).
     pub fn replace_faces(&mut self, faces: &[FaceHandle], distance: f64, movement: Vector) -> Result<()> {
-        let faces: Vec<_> = faces.iter().map(|face| face.0).collect();
+        let faces = self.own_faces("replace_faces", faces)?;
         check(unsafe { ffi::cs_replace_faces(self.mut_ptr(), faces.as_ptr(), faces.len(), distance, movement.as_ptr()) })
     }
 
@@ -458,7 +524,7 @@ impl Brep {
     /// with its group. Gives the indices, in `faces()` order before, of every face that went.
     /// The body changes only when the result is sound; a face that is no fillet fails.
     pub fn remove_fillet_faces(&mut self, faces: &[FaceHandle]) -> Result<Vec<u32>> {
-        let faces: Vec<_> = faces.iter().map(|face| face.0).collect();
+        let faces = self.own_faces("remove_fillet_faces", faces)?;
         let mut removed = vec![0u32; self.faces().len()];
         let mut count = 0usize;
         check(unsafe { ffi::cs_remove_fillet_faces(self.mut_ptr(), faces.as_ptr(), faces.len(), removed.as_mut_ptr(), removed.len(), &mut count) })?;
@@ -470,7 +536,7 @@ impl Brep {
     /// they meet, a chamfer, a round or the side of a step healed over. Faces that touch go as one.
     /// The body changes only when the result is sound.
     pub fn delete_faces(&mut self, faces: &[FaceHandle]) -> Result<()> {
-        let faces: Vec<_> = faces.iter().map(|face| face.0).collect();
+        let faces = self.own_faces("delete_faces", faces)?;
         check(unsafe { ffi::cs_delete_faces(self.mut_ptr(), faces.as_ptr(), faces.len()) })
     }
 
@@ -478,7 +544,7 @@ impl Brep {
 
     /// A shell: the body hollowed by `distance` (negative: inwards), open at `open_faces`.
     pub fn shell(&self, distance: f64, extended: bool, self_intersection: bool, create_solid: bool, open_faces: &[FaceHandle]) -> Result<Brep> {
-        let faces: Vec<_> = open_faces.iter().map(|face| face.0).collect();
+        let faces = self.own_faces("shell", open_faces)?;
         let mut raw = ptr::null_mut();
         made(
             unsafe {
@@ -486,11 +552,12 @@ impl Brep {
             },
             raw,
         )
+        .map(|body| body.holding(&self.contexts))
     }
 
     pub fn offset(&self, distance: f64, extended: bool, self_intersection: bool) -> Result<Brep> {
         let mut raw = ptr::null_mut();
-        made(unsafe { ffi::cs_offset(self.ptr(), distance, extended as c_int, self_intersection as c_int, &mut raw) }, raw)
+        made(unsafe { ffi::cs_offset(self.ptr(), distance, extended as c_int, self_intersection as c_int, &mut raw) }, raw).map(|body| body.holding(&self.contexts))
     }
 
     /// The body's mesh. A body whose faces are all planes, cones, cylinders, spheres or tori is meshed
@@ -584,7 +651,7 @@ impl Brep {
             first = all;
         }
         first.truncate(count);
-        Ok(first.into_iter().filter_map(Curve::from_raw).collect())
+        Ok(first.into_iter().filter_map(Curve::from_raw).map(|curve| curve.holding(&self.contexts)).collect())
     }
 }
 
@@ -675,39 +742,45 @@ pub fn create_partial_torus(origin: Point, radius_major: f64, radius_minor: f64,
 }
 
 fn curve_pointers(curves: &[Curve]) -> Vec<*mut ffi::CsCurve> {
-    curves.iter().map(|curve| curve.raw.as_ptr()).collect()
+    curves.iter().map(Curve::ptr).collect()
+}
+
+/// `solid` out of curves.
+fn solid_of(curves: &[Curve], call: impl FnOnce(*mut *mut ffi::CsBrep) -> c_int) -> Result<Brep> {
+    let body = solid(call)?;
+    Ok(curves.iter().fold(body, |body, curve| body.holding(&curve.contexts)))
 }
 
 /// The curves (copied, not used up) swept along `direction` by `distance`.
 pub fn linear_sweep(curves: &[Curve], direction: Vector, distance: f64, cap: bool) -> Result<Brep> {
     let raw = curve_pointers(curves);
-    solid(|out| unsafe { ffi::cs_linear_sweep(raw.as_ptr(), raw.len(), direction.as_ptr(), distance, cap as c_int, out) })
+    solid_of(curves, |out| unsafe { ffi::cs_linear_sweep(raw.as_ptr(), raw.len(), direction.as_ptr(), distance, cap as c_int, out) })
 }
 
 pub fn rotational_sweep(curves: &[Curve], base: Point, axis: Vector, angle_deg: f64, cap: bool) -> Result<Brep> {
     let raw = curve_pointers(curves);
-    solid(|out| unsafe { ffi::cs_rotational_sweep(raw.as_ptr(), raw.len(), base.as_ptr(), axis.as_ptr(), angle_deg, cap as c_int, out) })
+    solid_of(curves, |out| unsafe { ffi::cs_rotational_sweep(raw.as_ptr(), raw.len(), base.as_ptr(), axis.as_ptr(), angle_deg, cap as c_int, out) })
 }
 
 pub fn pipe_sweep(path: &Curve, radius: f64, cap: bool) -> Result<Brep> {
-    solid(|out| unsafe { ffi::cs_pipe_sweep(path.raw.as_ptr(), radius, cap as c_int, out) })
+    solid_of(std::slice::from_ref(path), |out| unsafe { ffi::cs_pipe_sweep(path.ptr(), radius, cap as c_int, out) })
 }
 
 /// Planar faces bounded by the curves (copied, not used up).
 pub fn create_planar_faces(curves: &[Curve]) -> Result<Brep> {
     let raw = curve_pointers(curves);
-    solid(|out| unsafe { ffi::cs_create_planar_faces(raw.as_ptr(), raw.len(), out) })
+    solid_of(curves, |out| unsafe { ffi::cs_create_planar_faces(raw.as_ptr(), raw.len(), out) })
 }
 
 /// cap_ends: 0 none, 1 start, 2 end, 3 both
 pub fn taper_extrude(curves: &[Curve], height: f64, draft_deg: f64, cap_ends: i32, fillet_corner: bool) -> Result<Brep> {
     let raw = curve_pointers(curves);
-    solid(|out| unsafe { ffi::cs_taper_extrude(raw.as_ptr(), raw.len(), height, draft_deg, cap_ends, fillet_corner as c_int, out) })
+    solid_of(curves, |out| unsafe { ffi::cs_taper_extrude(raw.as_ptr(), raw.len(), height, draft_deg, cap_ends, fillet_corner as c_int, out) })
 }
 
 pub fn skin(curves_per_profile: &[u32], curves: &[Curve], degree: u32, cap: bool) -> Result<Brep> {
     let raw = curve_pointers(curves);
-    solid(|out| unsafe { ffi::cs_skin(curves_per_profile.as_ptr(), curves_per_profile.len(), raw.as_ptr(), raw.len(), degree, cap as c_int, out) })
+    solid_of(curves, |out| unsafe { ffi::cs_skin(curves_per_profile.as_ptr(), curves_per_profile.len(), raw.as_ptr(), raw.len(), degree, cap as c_int, out) })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -719,9 +792,10 @@ pub enum BooleanOp {
 
 /// `first` becomes the result, `second` is used up; both are gone when it fails.
 pub fn boolean(first: Brep, second: Brep, operation: BooleanOp) -> Result<Brep> {
+    let ((first, first_contexts), (second, second_contexts)) = (first.into_raw(), second.into_raw());
     let mut raw = ptr::null_mut();
-    let status = unsafe { ffi::cs_boolean(first.into_raw(), second.into_raw(), operation as c_int, &mut raw) };
-    made(status, raw)
+    let status = unsafe { ffi::cs_boolean(first, second, operation as c_int, &mut raw) };
+    made(status, raw).map(|body| body.holding(&first_contexts).holding(&second_contexts))
 }
 
 /// Which side of planar curves an offset region lies on (SMLib's offset types).
@@ -735,32 +809,32 @@ pub enum OffsetSide {
 /// A flat region `distance` off closed planar curves, on one side or as a band on both.
 pub fn create_offset_profile(curves: &[Curve], distance: f64, side: OffsetSide, round_corners: bool) -> Result<Brep> {
     let raw = curve_pointers(curves);
-    solid(|out| unsafe { ffi::cs_create_offset_profile(raw.as_ptr(), raw.len(), distance, side as c_int, round_corners as c_int, out) })
+    solid_of(curves, |out| unsafe { ffi::cs_create_offset_profile(raw.as_ptr(), raw.len(), distance, side as c_int, round_corners as c_int, out) })
 }
 
 /// A union that splits `first`'s faces where `second` touches them (imprinting); both used up.
 pub fn boolean_imprint(first: Brep, second: Brep) -> Result<Brep> {
+    let ((first, first_contexts), (second, second_contexts)) = (first.into_raw(), second.into_raw());
     let mut raw = ptr::null_mut();
-    let status = unsafe { ffi::cs_boolean_imprint(first.into_raw(), second.into_raw(), &mut raw) };
-    made(status, raw)
+    let status = unsafe { ffi::cs_boolean_imprint(first, second, &mut raw) };
+    made(status, raw).map(|body| body.holding(&first_contexts).holding(&second_contexts))
 }
 
 /// Several bodies in one call. When it fails on its input they come back; otherwise they are used up.
-pub fn merge_breps(breps: Vec<Brep>, operation: BooleanOp) -> std::result::Result<Brep, (Error, Option<Vec<Brep>>)> {
-    let raw: Vec<*mut ffi::CsBrep> = breps.iter().map(|body| body.raw.as_ptr()).collect();
+pub fn merge_breps(mut breps: Vec<Brep>, operation: BooleanOp) -> std::result::Result<Brep, (Error, Option<Vec<Brep>>)> {
+    let raw: Vec<*mut ffi::CsBrep> = breps.iter_mut().map(Brep::mut_ptr).collect();
     let mut result = ptr::null_mut();
     let mut consumed = 0;
     let status = unsafe { ffi::cs_merge_breps(raw.as_ptr(), raw.len(), operation as c_int, &mut result, &mut consumed) };
     if status == 0 {
-        for body in breps {
-            std::mem::forget(body);
-        }
-        return made(0, result).map_err(|error| (error, None));
+        let used: Vec<Contexts> = breps.into_iter().map(|body| body.into_raw().1).collect();
+        let body = made(0, result).map_err(|error| (error, None))?;
+        return Ok(used.iter().fold(body, Brep::holding));
     }
     let error = last_error(status);
     if consumed != 0 {
         for body in breps {
-            std::mem::forget(body);
+            body.into_raw();
         }
         return Err((error, None));
     }
@@ -770,7 +844,8 @@ pub fn merge_breps(breps: Vec<Brep>, operation: BooleanOp) -> std::result::Resul
 pub fn sweep_along_planar_path(profile: &[Curve], path: &[Curve], move_profile: bool, cap_ends: i32) -> Result<Brep> {
     let profile_raw = curve_pointers(profile);
     let path_raw = curve_pointers(path);
-    solid(|out| unsafe { ffi::cs_sweep_along_planar_path(profile_raw.as_ptr(), profile_raw.len(), path_raw.as_ptr(), path_raw.len(), move_profile as c_int, cap_ends, out) })
+    let body = solid_of(profile, |out| unsafe { ffi::cs_sweep_along_planar_path(profile_raw.as_ptr(), profile_raw.len(), path_raw.as_ptr(), path_raw.len(), move_profile as c_int, cap_ends, out) })?;
+    Ok(path.iter().fold(body, |body, curve| body.holding(&curve.contexts)))
 }
 
 pub fn boolean_union(first: Brep, second: Brep) -> Result<Brep> {
@@ -789,10 +864,13 @@ pub fn boolean_intersection(first: Brep, second: Brep) -> Result<Brep> {
 // topology: borrowed from their body
 
 /// A face's pointer without the body's lifetime, to hand a list of them back to the body
-/// (fillets, shells): valid only while that body is unchanged.
+/// (fillets, shells). It names the face while that body is unchanged; the body's operations refuse
+/// a handle that names none of its faces at the time. After a change a handle may by chance name a
+/// new face that lies where the old one lay in memory, so take new handles then.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FaceHandle(*mut ffi::CsFace);
 
+/// An edge's pointer without the body's lifetime, with the rules of [`FaceHandle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EdgeHandle(*mut ffi::CsEdge);
 
@@ -1196,7 +1274,7 @@ impl<'a> Edge<'a> {
     }
 
     pub fn face_count(&self) -> usize {
-        unsafe { ffi::cs_edge_faces(self.raw, ptr::null_mut(), 0) }
+        counted(unsafe { ffi::cs_edge_faces(self.raw, ptr::null_mut(), 0) })
     }
 
     pub fn vertices(&self) -> (Option<Vertex<'a>>, Option<Vertex<'a>>) {
@@ -1590,6 +1668,7 @@ pub trait CurveLike {
 pub struct Curve {
     raw: NonNull<ffi::CsCurve>,
     owner: ThreadId,
+    contexts: Contexts,
 }
 
 // SAFETY: as for Brep: one thread at a time, freed by its owner thread
@@ -1600,14 +1679,14 @@ impl Drop for Curve {
         if std::thread::current().id() == self.owner {
             unsafe { ffi::cs_curve_free(self.raw.as_ptr()) }
         } else {
-            send_to_grave(self.owner, Grave::Curve(self.raw.as_ptr()));
+            send_to_grave(self.owner, Grave { buried: Buried::Curve(self.raw.as_ptr()), contexts: std::mem::take(&mut self.contexts) });
         }
     }
 }
 
 impl CurveLike for Curve {
     fn raw_curve(&self) -> *const ffi::CsCurve {
-        self.raw.as_ptr()
+        self.ptr()
     }
 }
 
@@ -1631,7 +1710,18 @@ fn made_curve(status: c_int, raw: *mut ffi::CsCurve) -> Result<Curve> {
 
 impl Curve {
     fn from_raw(raw: *mut ffi::CsCurve) -> Option<Curve> {
-        NonNull::new(raw).map(|raw| Curve { raw, owner: std::thread::current().id() })
+        NonNull::new(raw).map(|raw| Curve { raw, owner: std::thread::current().id(), contexts: Contexts::current() })
+    }
+
+    /// The curve, made out of something that needs `contexts`.
+    fn holding(self, contexts: &Contexts) -> Curve {
+        self.contexts.join(contexts);
+        self
+    }
+
+    fn ptr(&self) -> *mut ffi::CsCurve {
+        self.contexts.touch();
+        self.raw.as_ptr()
     }
 
     pub fn copy(&self) -> Result<Curve> {
@@ -1639,23 +1729,23 @@ impl Curve {
     }
 
     pub fn translate(&mut self, offset: Vector) -> Result<()> {
-        check(unsafe { ffi::cs_translate(self.raw.as_ptr().cast(), 1, offset.as_ptr()) })
+        check(unsafe { ffi::cs_translate(self.ptr().cast(), 1, offset.as_ptr()) })
     }
 
     pub fn rotate(&mut self, pivot: Point, axis: Vector, angle_deg: f64) -> Result<()> {
-        check(unsafe { ffi::cs_rotate(self.raw.as_ptr().cast(), 1, pivot.as_ptr(), axis.as_ptr(), angle_deg) })
+        check(unsafe { ffi::cs_rotate(self.ptr().cast(), 1, pivot.as_ptr(), axis.as_ptr(), angle_deg) })
     }
 
     pub fn scale(&mut self, factors: Vector) -> Result<()> {
-        check(unsafe { ffi::cs_scale(self.raw.as_ptr().cast(), 1, factors.as_ptr()) })
+        check(unsafe { ffi::cs_scale(self.ptr().cast(), 1, factors.as_ptr()) })
     }
 
     pub fn scale_about(&mut self, pivot: Point, factors: Vector) -> Result<()> {
-        check(unsafe { ffi::cs_scale_about(self.raw.as_ptr().cast(), 1, pivot.as_ptr(), factors.as_ptr()) })
+        check(unsafe { ffi::cs_scale_about(self.ptr().cast(), 1, pivot.as_ptr(), factors.as_ptr()) })
     }
 
     pub fn transform(&mut self, origin: Point, x_axis: Vector, y_axis: Vector) -> Result<()> {
-        check(unsafe { ffi::cs_transform(self.raw.as_ptr().cast(), 1, origin.as_ptr(), x_axis.as_ptr(), y_axis.as_ptr()) })
+        check(unsafe { ffi::cs_transform(self.ptr().cast(), 1, origin.as_ptr(), x_axis.as_ptr(), y_axis.as_ptr()) })
     }
 }
 
@@ -1681,6 +1771,8 @@ pub fn create_ellipse(center: Point, radius1: f64, radius2: f64) -> Result<Curve
 
 /// A b-spline from its control points, unique knots with their multiplicities, optional weights.
 pub fn create_canonical_curve(points: &[Point], knots: &[f64], multiplicities: &[u32], weights: Option<&[f64]>, degree: u32) -> Result<Curve> {
+    same_length("create_canonical_curve", knots.len(), &[("multiplicities", multiplicities.len())])?;
+    same_length("create_canonical_curve", points.len(), &[("weights", weights.map_or(points.len(), <[f64]>::len))])?;
     let flat: Vec<f64> = points.iter().flat_map(|point| point.iter().copied()).collect();
     let weight_pointer = weights.map(|values| values.as_ptr()).unwrap_or(ptr::null());
     let mut raw = ptr::null_mut();

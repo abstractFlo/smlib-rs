@@ -35,9 +35,11 @@
 #include <Windows.h>
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -136,9 +138,11 @@ int fail(const char* entry, SmStatus status)
     return status == SM_SUCCESS ? -1 : static_cast<int>(status);
 }
 
-int failWith(const char* entry, const char* what)
+// Called where an exception was caught, so it lets none out: with no memory for the text there is none.
+int failWith(const char* entry, const char* what) noexcept
 {
-    tError = std::string(entry) + ": " + what;
+    try { tError = std::string(entry) + ": " + what; }
+    catch (...) { tError.clear(); }
     clearTrail();
     return -1;
 }
@@ -191,6 +195,27 @@ size_t copyList(const SmTArray<Item*>& items, Out** out, size_t capacity)
     for (size_t index = 0; index < count && index < capacity; ++index)
         out[index] = reinterpret_cast<Out*>(items[static_cast<ULONG>(index)]);
     return count;
+}
+
+// A list function: `gather` fills the array, its items go out as copyList puts them.
+template <typename Item, typename Out, typename Gather>
+size_t listOf(const char* entry, Out** out, size_t capacity, Gather gather)
+{
+    try
+    {
+        SmTArray<Item*> items;
+        gather(items);
+        return copyList(items, out, capacity);
+    }
+    catch (const std::exception& exception) { failWith(entry, exception.what()); }
+    catch (...) { failWith(entry, "unknown C++ exception"); }
+    return CS_LIST_FAILED;
+}
+
+// The answer of a function without a status where SMLib threw: values no caller takes for a domain.
+void putNothing(double* values, size_t count)
+{
+    std::fill(values, values + count, std::numeric_limits<double>::quiet_NaN());
 }
 
 SmObject* asObject(void* value, int kind)
@@ -246,12 +271,20 @@ extern "C" {
 
 void cs_thread_start(void)
 {
-    SmApiGetOrCreateContext();
-    if (SmThreadLocalStorage::GetErrCallbackFunction() != errorCallback)
-        smos_SetErrorCallback(errorCallback);
+    // what fails here fails again, with an error, in the first call that needs the context
+    try
+    {
+        SmApiGetOrCreateContext();
+        if (SmThreadLocalStorage::GetErrCallbackFunction() != errorCallback)
+            smos_SetErrorCallback(errorCallback);
+    }
+    catch (...) {}
 }
 
-void cs_thread_end(void) { SmApiDeleteContext(); }
+void cs_thread_end(void)
+{
+    try { SmApiDeleteContext(); } catch (...) {}
+}
 
 const char* cs_error(void) { return tError.c_str(); }
 
@@ -274,23 +307,17 @@ int cs_brep_copy(const CsBrep* value, CsBrep** result)
 
 size_t cs_brep_faces(const CsBrep* value, CsFace** faces, size_t capacity)
 {
-    SmTArray<SmFace*> items;
-    asMutableBrep(value)->GetFaces(items);
-    return copyList(items, faces, capacity);
+    return listOf<SmFace>("SmBrep::GetFaces", faces, capacity, [&](SmTArray<SmFace*>& items) { asMutableBrep(value)->GetFaces(items); });
 }
 
 size_t cs_brep_edges(const CsBrep* value, CsEdge** edges, size_t capacity)
 {
-    SmTArray<SmEdge*> items;
-    asMutableBrep(value)->GetEdges(items);
-    return copyList(items, edges, capacity);
+    return listOf<SmEdge>("SmBrep::GetEdges", edges, capacity, [&](SmTArray<SmEdge*>& items) { asMutableBrep(value)->GetEdges(items); });
 }
 
 size_t cs_brep_vertices(const CsBrep* value, CsVertex** vertices, size_t capacity)
 {
-    SmTArray<SmVertex*> items;
-    asMutableBrep(value)->GetVertices(items);
-    return copyList(items, vertices, capacity);
+    return listOf<SmVertex>("SmBrep::GetVertices", vertices, capacity, [&](SmTArray<SmVertex*>& items) { asMutableBrep(value)->GetVertices(items); });
 }
 
 int cs_brep_bounding_box(const CsBrep* value, int tight, double box[6])
@@ -449,12 +476,16 @@ const CsSurface* cs_face_surface(const CsFace* value)
 
 void cs_face_uv_domain(const CsFace* value, double domain[4])
 {
-    const SmExtent2d extent = asFace(value)->GetUVDomain();
-    const SmPoint2d low = extent.GetMin(), high = extent.GetMax();
-    domain[0] = low.x;
-    domain[1] = low.y;
-    domain[2] = high.x;
-    domain[3] = high.y;
+    try
+    {
+        const SmExtent2d extent = asFace(value)->GetUVDomain();
+        const SmPoint2d low = extent.GetMin(), high = extent.GetMax();
+        domain[0] = low.x;
+        domain[1] = low.y;
+        domain[2] = high.x;
+        domain[3] = high.y;
+    }
+    catch (...) { putNothing(domain, 4); }
 }
 
 int cs_face_point_at_uv(const CsFace* value, double u, double v, double out[3])
@@ -530,23 +561,17 @@ int cs_face_closest_point(const CsFace* value, const double target[3], double cl
 
 size_t cs_face_edges(const CsFace* value, CsEdge** edges, size_t capacity)
 {
-    SmTArray<SmEdge*> items;
-    asFace(value)->GetEdges(items);
-    return copyList(items, edges, capacity);
+    return listOf<SmEdge>("SmFace::GetEdges", edges, capacity, [&](SmTArray<SmEdge*>& items) { asFace(value)->GetEdges(items); });
 }
 
 size_t cs_face_vertices(const CsFace* value, CsVertex** vertices, size_t capacity)
 {
-    SmTArray<SmVertex*> items;
-    asFace(value)->GetVertices(items);
-    return copyList(items, vertices, capacity);
+    return listOf<SmVertex>("SmFace::GetVertices", vertices, capacity, [&](SmTArray<SmVertex*>& items) { asFace(value)->GetVertices(items); });
 }
 
 size_t cs_face_outer_loop_edges(const CsFace* value, CsEdge** edges, size_t capacity)
 {
-    SmTArray<SmEdge*> items;
-    asFace(value)->GetOuterLoopEdges(items);
-    return copyList(items, edges, capacity);
+    return listOf<SmEdge>("SmFace::GetOuterLoopEdges", edges, capacity, [&](SmTArray<SmEdge*>& items) { asFace(value)->GetOuterLoopEdges(items); });
 }
 
 int cs_face_loops(const CsFace* value, uint32_t* loopSizes, size_t loopCapacity, size_t* loopCount,
@@ -660,11 +685,15 @@ int cs_surface_is_planar(const CsSurface* value, double tolerance)
 
 void cs_surface_uv_domain(const CsSurface* value, double domain[4])
 {
-    const SmExtent2d extent = asSurface(value)->GetNaturalUVDomain();
-    domain[0] = extent.GetMin().x;
-    domain[1] = extent.GetMin().y;
-    domain[2] = extent.GetMax().x;
-    domain[3] = extent.GetMax().y;
+    try
+    {
+        const SmExtent2d extent = asSurface(value)->GetNaturalUVDomain();
+        domain[0] = extent.GetMin().x;
+        domain[1] = extent.GetMin().y;
+        domain[2] = extent.GetMax().x;
+        domain[3] = extent.GetMax().y;
+    }
+    catch (...) { putNothing(domain, 4); }
 }
 
 int cs_surface_point(const CsSurface* value, double u, double v, double out[3])
@@ -761,49 +790,53 @@ static void putFrame(const SmAxis2Placement& placement, double frame[12])
 
 int cs_surface_analytic(const CsSurface* value, double frame[12], double sizes[2])
 {
-    SmSurface* target = asSurface(value);
-    if (const SmPlane* plane = dynamic_cast<const SmPlane*>(target))
+    try
     {
-        putFrame(plane->GetPosition(), frame);
-        sizes[0] = sizes[1] = 0.0;
-        return 1;
+        SmSurface* target = asSurface(value);
+        if (const SmPlane* plane = dynamic_cast<const SmPlane*>(target))
+        {
+            putFrame(plane->GetPosition(), frame);
+            sizes[0] = sizes[1] = 0.0;
+            return 1;
+        }
+        if (const SmCone* cone = dynamic_cast<const SmCone*>(target))
+        {
+            putFrame(cone->GetPosition(), frame);
+            sizes[0] = cone->GetRadius(0.0);
+            sizes[1] = cone->GetRadius(1.0) - cone->GetRadius(0.0);
+            return 2;
+        }
+        if (const SmSphere* sphere = dynamic_cast<const SmSphere*>(target))
+        {
+            putFrame(sphere->GetPosition(), frame);
+            sizes[0] = sphere->GetRadius();
+            sizes[1] = 0.0;
+            return 3;
+        }
+        if (const SmTorus* torus = dynamic_cast<const SmTorus*>(target))
+        {
+            putFrame(torus->GetPosition(), frame);
+            sizes[0] = torus->GetMajorRadius();
+            sizes[1] = torus->GetMinorRadius();
+            return 4;
+        }
+        if (const SmSurfOfRevolution* revolution = dynamic_cast<const SmSurfOfRevolution*>(target))
+        {
+            putFrame(revolution->GetPosition(), frame);
+            sizes[0] = sizes[1] = 0.0;
+            return 5;
+        }
+        if (const SmSurfOfExtrusion* extrusion = dynamic_cast<const SmSurfOfExtrusion*>(target))
+        {
+            const SmVector3d direction = extrusion->GetExtrusionVector();
+            const double values[12] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, direction.x, direction.y, direction.z};
+            std::memcpy(frame, values, sizeof(values));
+            sizes[0] = sizes[1] = 0.0;
+            return 6;
+        }
+        return 0;
     }
-    if (const SmCone* cone = dynamic_cast<const SmCone*>(target))
-    {
-        putFrame(cone->GetPosition(), frame);
-        sizes[0] = cone->GetRadius(0.0);
-        sizes[1] = cone->GetRadius(1.0) - cone->GetRadius(0.0);
-        return 2;
-    }
-    if (const SmSphere* sphere = dynamic_cast<const SmSphere*>(target))
-    {
-        putFrame(sphere->GetPosition(), frame);
-        sizes[0] = sphere->GetRadius();
-        sizes[1] = 0.0;
-        return 3;
-    }
-    if (const SmTorus* torus = dynamic_cast<const SmTorus*>(target))
-    {
-        putFrame(torus->GetPosition(), frame);
-        sizes[0] = torus->GetMajorRadius();
-        sizes[1] = torus->GetMinorRadius();
-        return 4;
-    }
-    if (const SmSurfOfRevolution* revolution = dynamic_cast<const SmSurfOfRevolution*>(target))
-    {
-        putFrame(revolution->GetPosition(), frame);
-        sizes[0] = sizes[1] = 0.0;
-        return 5;
-    }
-    if (const SmSurfOfExtrusion* extrusion = dynamic_cast<const SmSurfOfExtrusion*>(target))
-    {
-        const SmVector3d direction = extrusion->GetExtrusionVector();
-        const double values[12] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, direction.x, direction.y, direction.z};
-        std::memcpy(frame, values, sizeof(values));
-        sizes[0] = sizes[1] = 0.0;
-        return 6;
-    }
-    return 0;
+    catch (...) { return 0; }
 }
 
 // ---- edges and vertices ----
@@ -902,18 +935,20 @@ int cs_edge_classify_parameter(const CsEdge* value, double t, int* where)
 
 size_t cs_edge_faces(const CsEdge* value, CsFace** faces, size_t capacity)
 {
-    SmTArray<SmFace*> items;
-    asEdge(value)->GetFaces(items);
-    return copyList(items, faces, capacity);
+    return listOf<SmFace>("SmEdge::GetFaces", faces, capacity, [&](SmTArray<SmFace*>& items) { asEdge(value)->GetFaces(items); });
 }
 
 void cs_edge_vertices(const CsEdge* value, CsVertex** start, CsVertex** end)
 {
-    SmVertex* first = nullptr;
-    SmVertex* last = nullptr;
-    asEdge(value)->GetVertices(first, last);
-    *start = reinterpret_cast<CsVertex*>(first);
-    *end = reinterpret_cast<CsVertex*>(last);
+    try
+    {
+        SmVertex* first = nullptr;
+        SmVertex* last = nullptr;
+        asEdge(value)->GetVertices(first, last);
+        *start = reinterpret_cast<CsVertex*>(first);
+        *end = reinterpret_cast<CsVertex*>(last);
+    }
+    catch (...) { *start = *end = nullptr; }
 }
 
 const CsCurve* cs_edge_curve(const CsEdge* value) { return reinterpret_cast<const CsCurve*>(asEdge(value)->GetCurve()); }
@@ -930,16 +965,12 @@ int cs_vertex_point(const CsVertex* value, double out[3])
 
 size_t cs_vertex_edges(const CsVertex* value, CsEdge** edges, size_t capacity)
 {
-    SmTArray<SmEdge*> items;
-    asVertex(value)->GetEdges(items);
-    return copyList(items, edges, capacity);
+    return listOf<SmEdge>("SmVertex::GetEdges", edges, capacity, [&](SmTArray<SmEdge*>& items) { asVertex(value)->GetEdges(items); });
 }
 
 size_t cs_vertex_faces(const CsVertex* value, CsFace** faces, size_t capacity)
 {
-    SmTArray<SmFace*> items;
-    asVertex(value)->GetFaces(items);
-    return copyList(items, faces, capacity);
+    return listOf<SmFace>("SmVertex::GetFaces", faces, capacity, [&](SmTArray<SmFace*>& items) { asVertex(value)->GetFaces(items); });
 }
 
 // ---- curves ----
@@ -994,9 +1025,13 @@ int cs_circle_frame(const CsCurve* value, double frame[10])
 
 void cs_curve_parameter_range(const CsCurve* value, double range[2])
 {
-    const SmExtent1d interval = asCurve(value)->GetNaturalInterval();
-    range[0] = interval.GetMin();
-    range[1] = interval.GetMax();
+    try
+    {
+        const SmExtent1d interval = asCurve(value)->GetNaturalInterval();
+        range[0] = interval.GetMin();
+        range[1] = interval.GetMax();
+    }
+    catch (...) { putNothing(range, 2); }
 }
 
 int cs_curve_point(const CsCurve* value, double t, double out[3])
@@ -1168,12 +1203,15 @@ int cs_create_helix(const double origin[3], double height, double radiusStart, d
 
 // ---- solids ----
 
-#define CS_SOLID(entry, call)                                               \
-    CS_TRY                                                                  \
+// inside CS_TRY: the body the call makes, handed out
+#define CS_MADE(entry, call)                                                \
     SmBrep* made = nullptr;                                                 \
     CS_CHECK(entry, call);                                                  \
     *result = reinterpret_cast<CsBrep*>(made);                              \
-    return 0;                                                               \
+    return 0;
+#define CS_SOLID(entry, call)                                               \
+    CS_TRY                                                                  \
+    CS_MADE(entry, call)                                                    \
     CS_CATCH(entry)
 
 int cs_create_box(const double origin[3], double length, double width, double height, CsBrep** result)
@@ -1231,22 +1269,28 @@ static SmTArray<SmCurve*> curveList(CsCurve* const* curves, size_t count)
 
 int cs_linear_sweep(CsCurve* const* curves, size_t count, const double direction[3], double distance, int cap, CsBrep** result)
 {
+    CS_TRY
     const SmTArray<SmCurve*> list = curveList(curves, count);
-    CS_SOLID("SmApiCreateLinearSweep", SmApiCreateLinearSweep(list, asVec(direction), distance, cap ? TRUE : FALSE, made))
+    CS_MADE("SmApiCreateLinearSweep", SmApiCreateLinearSweep(list, asVec(direction), distance, cap ? TRUE : FALSE, made))
+    CS_CATCH("SmApiCreateLinearSweep")
 }
 
 int cs_rotational_sweep(CsCurve* const* curves, size_t count, const double base[3], const double axis[3], double angleDeg, int cap, CsBrep** result)
 {
+    CS_TRY
     const SmTArray<SmCurve*> list = curveList(curves, count);
-    CS_SOLID("SmApiCreateRotationalSweep", SmApiCreateRotationalSweep(list, asPoint(base), asVec(axis), angleDeg, cap ? TRUE : FALSE, made))
+    CS_MADE("SmApiCreateRotationalSweep", SmApiCreateRotationalSweep(list, asPoint(base), asVec(axis), angleDeg, cap ? TRUE : FALSE, made))
+    CS_CATCH("SmApiCreateRotationalSweep")
 }
 
 int cs_pipe_sweep(const CsCurve* path, double radius, int cap, CsBrep** result)
 {
+    CS_TRY
     SmBSplineCurve* spline = dynamic_cast<SmBSplineCurve*>(asCurve(path));
     if (!spline)
         return failWith("SmApiCreatePipeSweep", "path must be a B-spline curve");
-    CS_SOLID("SmApiCreatePipeSweep", SmApiCreatePipeSweep(radius, spline, cap ? TRUE : FALSE, made))
+    CS_MADE("SmApiCreatePipeSweep", SmApiCreatePipeSweep(radius, spline, cap ? TRUE : FALSE, made))
+    CS_CATCH("SmApiCreatePipeSweep")
 }
 
 int cs_create_planar_faces(CsCurve* const* curves, size_t count, CsBrep** result)
@@ -1292,19 +1336,23 @@ int cs_create_planar_faces(CsCurve* const* curves, size_t count, CsBrep** result
 
 int cs_taper_extrude(CsCurve* const* curves, size_t count, double height, double draftDeg, int capEnds, int filletCorner, CsBrep** result)
 {
+    CS_TRY
     const SmTArray<SmCurve*> list = curveList(curves, count);
-    CS_SOLID("SmApiCreateTaperExtrude", SmApiCreateTaperExtrude(list, height, draftDeg, capEnds, filletCorner ? TRUE : FALSE, made))
+    CS_MADE("SmApiCreateTaperExtrude", SmApiCreateTaperExtrude(list, height, draftDeg, capEnds, filletCorner ? TRUE : FALSE, made))
+    CS_CATCH("SmApiCreateTaperExtrude")
 }
 
 int cs_skin(const uint32_t* curvesPerProfile, size_t profileCount, CsCurve* const* curves, size_t curveCount, uint32_t degree, int cap, CsBrep** result)
 {
+    CS_TRY
     SmTArray<ULONG> perProfile;
     for (size_t index = 0; index < profileCount; ++index)
         perProfile.Add(static_cast<ULONG>(curvesPerProfile[index]));
     SmTArray<const SmCurve*> list;
     for (size_t index = 0; index < curveCount; ++index)
         list.Add(asCurve(curves[index]));
-    CS_SOLID("SmApiCreateSkinPrimitive", SmApiCreateSkinPrimitive(perProfile, list, degree, cap ? TRUE : FALSE, made, nullptr, nullptr, nullptr))
+    CS_MADE("SmApiCreateSkinPrimitive", SmApiCreateSkinPrimitive(perProfile, list, degree, cap ? TRUE : FALSE, made, nullptr, nullptr, nullptr))
+    CS_CATCH("SmApiCreateSkinPrimitive")
 }
 
 // ---- booleans ----
@@ -1501,10 +1549,12 @@ int cs_fillet_two_distances(CsBrep* value, CsEdge* const* edges, CsFace* const* 
 
 int cs_shell(const CsBrep* value, double distance, int extended, int selfIntersection, int createSolid, CsFace* const* faces, size_t faceCount, CsBrep** result)
 {
+    CS_TRY
     SmTArray<const SmFace*> open;
     for (size_t index = 0; index < faceCount; ++index)
         open.Add(asFace(faces[index]));
-    CS_SOLID("SmApiShellBrepFull", SmApiShellBrepFull(asBrep(value), distance, extended ? TRUE : FALSE, selfIntersection ? TRUE : FALSE, createSolid ? TRUE : FALSE, open, made))
+    CS_MADE("SmApiShellBrepFull", SmApiShellBrepFull(asBrep(value), distance, extended ? TRUE : FALSE, selfIntersection ? TRUE : FALSE, createSolid ? TRUE : FALSE, open, made))
+    CS_CATCH("SmApiShellBrepFull")
 }
 
 int cs_offset(const CsBrep* value, double distance, int extended, int selfIntersection, CsBrep** result)
@@ -1544,7 +1594,18 @@ int cs_replace_faces(CsBrep* value, CsFace* const* faces, size_t faceCount, doub
     const SmContext& context = *SmApiGetOrCreateContext();
     const SmVector3d movement = asVec(move);
     SmTArray<SmFace*> targets;
-    SmTArray<SmSurface*> surfaces;
+    // the new surfaces, this function's until SMLib takes them
+    struct Surfaces
+    {
+        SmTArray<SmSurface*> list;
+        bool taken = false;
+        ~Surfaces()
+        {
+            if (!taken)
+                for (ULONG index = 0; index < list.GetSize(); ++index)
+                    delete list[index];
+        }
+    } surfaces;
     for (size_t index = 0; index < faceCount; ++index)
     {
         SmFace* face = asFace(faces[index]);
@@ -1564,12 +1625,13 @@ int cs_replace_faces(CsBrep* value, CsFace* const* faces, size_t faceCount, doub
         {
             CS_CHECK("SmSurface::Copy", base->Copy(context, surface));
         }
+        targets.Add(face);
+        surfaces.list.Add(surface);
         if (movement.Length() > 0.0)
             CS_CHECK("SmApiTranslate", SmApiTranslate(surface, movement));
-        targets.Add(face);
-        surfaces.Add(surface);
     }
-    CS_CHECK("SmBrep::LocalOperation", brep->LocalOperation(targets, surfaces));
+    surfaces.taken = true;
+    CS_CHECK("SmBrep::LocalOperation", brep->LocalOperation(targets, surfaces.list));
     return 0;
     CS_CATCH("SmBrep::LocalOperation")
 }
@@ -1606,9 +1668,11 @@ int cs_delete_faces(CsBrep* value, CsFace* const* faces, size_t faceCount)
 
 int cs_sweep_along_planar_path(CsCurve* const* profile, size_t profileCount, CsCurve* const* path, size_t pathCount, int moveProfile, int capEnds, CsBrep** result)
 {
+    CS_TRY
     SmTArray<SmCurve*> profileList = curveList(profile, profileCount);
     SmTArray<SmCurve*> pathList = curveList(path, pathCount);
-    CS_SOLID("SmApiCreateSweepAlongPlanarPath", SmApiCreateSweepAlongPlanarPath(profileList, pathList, moveProfile ? TRUE : FALSE, capEnds, made))
+    CS_MADE("SmApiCreateSweepAlongPlanarPath", SmApiCreateSweepAlongPlanarPath(profileList, pathList, moveProfile ? TRUE : FALSE, capEnds, made))
+    CS_CATCH("SmApiCreateSweepAlongPlanarPath")
 }
 
 // ---- moves ----

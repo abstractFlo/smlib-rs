@@ -53,6 +53,12 @@ NVIDIA's its SMLib is based on.
 
 ### Changed
 
+- `thread::end` gives a `Result`: it refuses, and leaves the thread's context as it is, while a body
+  or curve that the thread built, used or changed still lives in any thread. Ending the context
+  under them crashed the process at their next use.
+- `smlib-sys`: a list function of the C interface answers `CS_LIST_FAILED` when it fails; the `smlib`
+  crate then panics with the reason. The exception SMLib throws when memory runs out used to run
+  out of the C interface into Rust, which is undefined.
 - A union of closed solids whose boxes lie apart (the copies of a pattern, a part beside another)
   is no boolean any more: one body takes copies of the others' faces, with the same result. Both
   `boolean_union` and `merge_breps` with `BooleanOp::Union` take this way. Measured in cadler
@@ -131,6 +137,13 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- Safe calls no longer read freed or foreign memory. `chamfer_two_distances`, `fillet_edges_per_edge`
+  and `create_canonical_curve` answer lists of different lengths with an error; every operation of
+  a `Brep` that takes a `FaceHandle` or `EdgeHandle` refuses one that is not (or no longer) the
+  body's. Before, too short a list crashed the process, as did `replace_faces` and `squeeze_face`
+  with a face of a body that was gone, and `replace_faces` with another body's face answered
+  success and changed nothing.
+- `Brep::replace_faces` frees the surfaces it made when it fails before SMLib takes them.
 - Chamfers that meet at an inner corner of the face they share (the rim of a rectangular pocket, the
   top of an L-shaped block) end on a flat triangle there. 0.1.19 filled the corner with a slightly
   curved face; commits after it made a patch that bulged far out of the body, which still counted as

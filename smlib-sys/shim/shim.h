@@ -3,12 +3,14 @@
  * A C interface over SM_API and SMLib for Rust (smlib-sys/src/lib.rs declares it, the smlib crate
  * wraps it). The cs_ prefix stands for C shim.
  *
- * Every function catches what SMLib throws and returns a status: 0 on success, an SmStatus code
+ * Every function catches what SMLib throws, and most return a status: 0 on success, an SmStatus code
  * or -1 (a C++ exception) otherwise; cs_error() then says why, with SMLib's error trail, on the
- * calling thread. Objects belong to the thread whose context built them
+ * calling thread. A function that returns no status answers an exception with nothing: domains and
+ * ranges of NaN, null pointers, kind 0. Objects belong to the thread whose context built them
  * (docs/concurrency.md); the Rust side keeps that rule.
  *
- * Lists are returned in two calls: with `capacity` 0 the count, then filled up to `capacity`.
+ * Lists are returned in two calls: with `capacity` 0 the count, then filled up to `capacity`. Either
+ * call answers CS_LIST_FAILED when it failed (no memory); cs_error() then says why.
  */
 #ifndef SMLIB_SYS_SHIM_H
 #define SMLIB_SYS_SHIM_H
@@ -19,6 +21,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define CS_LIST_FAILED SIZE_MAX
 
 typedef struct CsBrep CsBrep;
 typedef struct CsFace CsFace;

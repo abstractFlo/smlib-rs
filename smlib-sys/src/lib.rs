@@ -7,6 +7,9 @@
 
 use core::ffi::{c_char, c_int, c_void};
 
+/// What a list function answers instead of a count when it failed; `cs_error` then says why.
+pub const CS_LIST_FAILED: usize = usize::MAX;
+
 #[repr(C)]
 pub struct CsBrep {
     _private: [u8; 0],

@@ -30,6 +30,8 @@
   object keeps a pointer to the context that built it (`SmObject::m_cpContext`), so a thread whose
   objects live on in other threads keeps its context until they are gone. The next `SmApi*` call
   in that thread would create a new context.
+  The `smlib` crate's `thread::end()` keeps this rule: it refuses while a body or curve the thread
+  built, used or changed still lives in any thread.
 - **A running operation cannot be cancelled**, in a thread or in a process: the escape callback
   (`smos_SetExcapeCallback`) is not asked by any operation the `smlib` crate calls. A crash in an operation
   ends the whole process, so a host that runs operations in threads keeps a process it can restart.
