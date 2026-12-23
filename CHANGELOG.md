@@ -37,6 +37,8 @@ NVIDIA's its SMLib is based on.
   (chord 0.036 mm, 3°, median of 3): 20.4 s and 1.79 million triangles → 3.4 s and 1.46 million
   triangles, closed and within the chord. A body that goes to SMLib costs no more than before.
   `Brep::tessellate_by_mesher` and `Brep::tessellate_by_kernel` choose one of the two.
+- `Brep::tessellate_by_face` meshes each face to a chord of its own, for a closed mesh that is fine only
+  where that matters.
 - The crate's own mesher works out once what a body has at several places, such as the walls and
   rims of a pattern of holes: the samples along equal edges, the measures of equal free-form
   surfaces and the triangles of equal faces, on planes, cones, cylinders, spheres and tori also

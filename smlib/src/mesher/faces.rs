@@ -211,7 +211,7 @@ pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &
     let sense = sense(face, shape)?;
     let loops = loops::points_around(face, samples)?;
     let around: Vec<u32> = loops.iter().flatten().map(|&(global, _)| global).collect();
-    let form = face_form(shape, &loops, &around, points);
+    let form = face_form(shape, limits.chord, &loops, &around, points);
     if let Some((known, place)) = form.as_ref().and_then(|(form, place)| Some((repeats.find_face(form)?, place))) {
         let (globals, normals, triangles) = known.put_at(place, &around, points);
         write_out(&globals, &normals, triangles, sense, face_id, mesh);

@@ -31,7 +31,8 @@ pub(crate) struct MeshArrays {
     pub repeated_faces: usize,
 }
 
-/// The tolerances asked for, angles in radians.
+/// The tolerances asked for, angles in radians. The chord of a face can be a wider one of its own.
+#[derive(Clone, Copy)]
 struct Limits {
     chord: f64,
     curve_angle: f64,
@@ -65,6 +66,7 @@ struct FaceNeeds<'body> {
     face: Face<'body>,
     chart: Chart<'body>,
     steps: [Option<f64>; 2],
+    limits: Limits,
 }
 
 /// None, and with SMLIB_MESHER_TRACE set why on stderr: for finding what the mesher does not cover yet.
@@ -75,8 +77,9 @@ fn trace<T>(why: &str) -> Option<T> {
     None
 }
 
-/// The mesh of the body, or None where this mesher does not cover it.
-pub(crate) fn tessellate(body: &Brep, quality: &Tessellation) -> Option<MeshArrays> {
+/// The mesh of the body, or None where this mesher does not cover it. `chords`: how far the mesh of each
+/// face may stray from it, where that is not the same for all; no less than the quality's.
+pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>) -> Option<MeshArrays> {
     // triangles of a bounded length or shape (textures) stay SMLib's, whose they have been
     if !(quality.chord > 0.0 && quality.curve_angle_deg > 0.0 && quality.surface_angle_deg > 0.0) || quality.max_aspect != 0.0 || quality.max_edge != 0.0 {
         return None;
@@ -85,22 +88,25 @@ pub(crate) fn tessellate(body: &Brep, quality: &Tessellation) -> Option<MeshArra
     let faces = body.faces();
     let mut repeats = Repeats::new();
     let mut needs: HashMap<Face, FaceNeeds> = HashMap::with_capacity(faces.len());
-    for face in &faces {
-        needs.insert(*face, face_needs(face, &limits, &mut repeats)?);
+    for (index, face) in faces.iter().enumerate() {
+        let chord = chords.map_or(limits.chord, |chords| chords[index].max(limits.chord));
+        needs.insert(*face, face_needs(face, &Limits { chord, ..limits }, &mut repeats)?);
     }
     let mut points: Vec<Point> = Vec::new();
     let mut vertex_indices: HashMap<Vertex, u32> = HashMap::new();
     let mut samples: HashMap<Edge, edges::EdgeSamples> = HashMap::new();
     for edge in body.edges() {
         let around: Vec<FaceNeeds> = edge.faces().iter().filter_map(|face| needs.get(face).copied()).collect();
-        let sampled = edges::sample_edge(&edge, &limits, &around, &mut repeats, &mut points, &mut vertex_indices)?;
+        // both faces have its samples, so they are as fine as the finer one asks for
+        let finest = around.iter().map(|needs| needs.limits).min_by(|first, second| first.chord.total_cmp(&second.chord)).unwrap_or(limits);
+        let sampled = edges::sample_edge(&edge, &finest, &around, &mut repeats, &mut points, &mut vertex_indices)?;
         samples.insert(edge, sampled);
     }
     let boundary_points = points.len();
     let mut mesh = MeshArrays { points: Vec::new(), normals: Vec::new(), stream: Vec::new(), face_ids: Vec::new(), repeated_faces: 0 };
     for (face_id, face) in faces.iter().enumerate() {
         let face_needs = &needs[face];
-        faces::mesh_face(face, face_id as i32, face_needs, &samples, &limits, &mut repeats, &mut points, &mut mesh).or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
+        faces::mesh_face(face, face_id as i32, face_needs, &samples, &face_needs.limits, &mut repeats, &mut points, &mut mesh).or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
     }
     mesh.repeated_faces = repeats.taken_over;
     // free-form faces run out to such tips; a body of planes and rounds can have a great many triangles
@@ -154,7 +160,7 @@ fn face_needs<'body>(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<
     if low > high {
         (low, high) = (0.0, 0.0);
     }
-    Some(FaceNeeds { face: *face, chart, steps: chart.steps(limits, low, high) })
+    Some(FaceNeeds { face: *face, chart, steps: chart.steps(limits, low, high), limits: *limits })
 }
 
 /// The step in angle along a circle of `radius` that keeps the chord and the angle.

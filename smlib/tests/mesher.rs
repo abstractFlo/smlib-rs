@@ -109,6 +109,12 @@ fn assert_faithful(name: &str, body: &Brep, chord: f64, angle_deg: f64, relative
 /// a cusp they point to opposite sides, and what is left of the triangle to neither.
 fn assert_faithful_but_for_slivers(name: &str, body: &Brep, chord: f64, angle_deg: f64, relative: f64, lowest: f64) {
     let mesh = body.tessellate_by_mesher(&quality(chord, angle_deg)).unwrap_or_else(|| panic!("{name}: the mesher left it to SMLib at {chord} mm, {angle_deg}°"));
+    assert_mesh_faithful(name, body, &mesh, &vec![chord; body.face_count()], &vec![relative; body.face_count()], lowest);
+}
+
+/// As `assert_faithful_but_for_slivers` for a mesh whose faces have a chord each, and a share that their area may be
+/// off; the volume may be off by the largest of these.
+fn assert_mesh_faithful(name: &str, body: &Brep, mesh: &Mesh, chords: &[f64], relative: &[f64], lowest: f64) {
     let (points, normals, stream, face_ids) = (mesh.points(), mesh.normals(), mesh.stream(), mesh.face_ids());
     let point = |index: i32| {
         let at = 3 * index as usize;
@@ -136,14 +142,14 @@ fn assert_faithful_but_for_slivers(name: &str, body: &Brep, chord: f64, angle_de
         assert!(along_normals > 0.0 || squared(wound).sqrt() < lowest * longest, "{name}: triangle {triangle} wound against its normals");
         let centre = [0, 1, 2].map(|axis| (a[axis] + b[axis] + c[axis]) / 3.0);
         let off = body.closest_point(centre).unwrap().1;
-        assert!(off <= chord * 1.01, "{name}: triangle {triangle} {off} off the body");
+        assert!(off <= chords[face_ids[triangle] as usize] * 1.01, "{name}: triangle {triangle} {off} off the body");
     }
     assert!(uses.values().all(|&count| count == 2), "{name}: the mesh is open");
     let exact = body.volume(1e-6).unwrap();
-    assert!((volume - exact).abs() <= relative * exact, "{name}: mesh volume {volume} against {exact}");
+    assert!((volume - exact).abs() <= relative.iter().fold(0.0, |most: f64, share| most.max(*share)) * exact, "{name}: mesh volume {volume} against {exact}");
     for (index, face) in faces.iter().enumerate() {
         let exact = face.area(1e-6).unwrap();
-        assert!((areas[index] - exact).abs() <= relative * exact, "{name}: face {index} meshed as {} against {exact}", areas[index]);
+        assert!((areas[index] - exact).abs() <= relative[index] * exact, "{name}: face {index} meshed as {} against {exact}", areas[index]);
     }
 }
 
@@ -419,6 +425,32 @@ fn triangulates_equal_faces_once() {
             assert!((4..=8).contains(&worked_out), "{worked_out} of {} faces at {turned_deg} degrees", body.face_count());
         }
     }
+}
+
+/// One of twelve equal holes is asked for finely: it is as fine as in a mesh that is so all over, the others are not,
+/// and none takes over the triangles of one with another chord.
+#[test]
+fn meshes_each_face_to_a_chord_of_its_own() {
+    let holes: Vec<[f64; 2]> = (0..12).map(|index| [7.0 + 14.3 * f64::from(index % 4), 7.1 + 12.9 * f64::from(index / 4)]).collect();
+    let body = perforated_plate(&holes, 0.0);
+    let (fine, coarse) = (0.0005, 0.05);
+    let is_of_first_hole = |face: &Face| !face.surface().is_planar() && face.vertices().iter().all(|vertex| vertex.point().is_ok_and(|[x, y, _]| (x - holes[0][0]).hypot(y - holes[0][1]) < 2.6));
+    let of_first_hole: Vec<bool> = body.faces().iter().map(is_of_first_hole).collect();
+    let choose = |first: f64, others: f64| -> Vec<f64> { of_first_hole.iter().map(|&is_first| if is_first { first } else { others }).collect() };
+    let mesh = body.tessellate_by_face(&quality(fine, 30.0), &choose(fine, coarse)).unwrap();
+    assert_mesh_faithful("a plate with one fine hole", &body, &mesh, &choose(fine, coarse), &choose(1e-3, 3e-2), 0.0);
+
+    let fine_all_over = body.tessellate_by_mesher(&quality(fine, 30.0)).unwrap();
+    let count = |mesh: &Mesh, of_first: bool| mesh.face_ids().iter().filter(|&&face| of_first_hole[face as usize] == of_first).count();
+    assert_eq!(count(&mesh, true), count(&fine_all_over, true));
+    assert!(4 * count(&mesh, false) < count(&fine_all_over, false), "{} of {}", count(&mesh, false), count(&fine_all_over, false));
+}
+
+/// A chord for each face, no more and no less.
+#[test]
+fn refuses_chords_that_are_not_one_for_each_face() {
+    let body = create_box([0.0, 0.0, 0.0], 3.0, 2.0, 1.0).unwrap();
+    assert!(body.tessellate_by_face(&quality(0.01, 15.0), &[0.01; 5]).is_err());
 }
 
 /// Holes that differ by a hair are not taken for each other: each point lies on its own hole.

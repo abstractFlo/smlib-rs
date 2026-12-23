@@ -278,6 +278,7 @@ fn edge_form(edge: &Edge, around: &[FaceNeeds]) -> Option<(Form, Point)> {
         _ => return None,
     };
     for needs in around {
+        form.values.push(needs.limits.chord);
         match &needs.chart {
             // a plane asks for no samples along its edges
             Chart::Own(Analytic::Plane(_)) => form.counts.push(0),
@@ -301,11 +302,12 @@ fn edge_form(edge: &Edge, around: &[FaceNeeds]) -> Option<(Form, Point)> {
     Some((form, anchor))
 }
 
-/// What a face's triangles follow from, its shape and the points of its boundary loop by loop, and the
-/// place it is all seen from: on an exact shape turned to the boundary, so that a face lies the same way
+/// What a face's triangles follow from, its shape, its chord and the points of its boundary loop by loop, and
+/// the place it is all seen from: on an exact shape turned to the boundary, so that a face lies the same way
 /// there however its body is turned. None where the shape is not told by a few numbers.
-pub(super) fn face_form(chart: &Chart, loops: &[Vec<LoopPoint>], boundary: &[u32], points: &[Point]) -> Option<(Form, Placement)> {
-    let mut form = Form { counts: loops.iter().map(Vec::len).collect(), values: Vec::with_capacity(3 * boundary.len() + 3) };
+pub(super) fn face_form(chart: &Chart, chord: f64, loops: &[Vec<LoopPoint>], boundary: &[u32], points: &[Point]) -> Option<(Form, Placement)> {
+    let mut form = Form { counts: loops.iter().map(Vec::len).collect(), values: Vec::with_capacity(3 * boundary.len() + 4) };
+    form.values.push(chord);
     let first = points[*boundary.first()? as usize];
     let middle = points[boundary[boundary.len() / 2] as usize];
     let place = match chart {

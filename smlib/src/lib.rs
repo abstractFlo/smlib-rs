@@ -572,9 +572,24 @@ impl Brep {
         }
     }
 
+    /// As [`Brep::tessellate`], but each face to a chord of its own, in the order of [`Brep::faces`]: fine
+    /// where that matters, and with far fewer triangles elsewhere. The mesh is closed all the same: an edge
+    /// is as fine as the finer of its faces. None is finer than `quality.chord`, which a body that goes to
+    /// SMLib's tessellator is meshed to all over.
+    pub fn tessellate_by_face(&self, quality: &Tessellation, chords: &[f64]) -> Result<Mesh> {
+        let face_count = self.face_count();
+        if chords.len() != face_count {
+            return Err(Error::new(format!("{} chords for {face_count} faces", chords.len())));
+        }
+        match mesher::tessellate(self, quality, Some(chords)) {
+            Some(arrays) => Ok(Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 }),
+            None => self.tessellate_by_kernel(quality),
+        }
+    }
+
     /// The body's mesh from this crate's own mesher alone: None for a body it does not cover.
     pub fn tessellate_by_mesher(&self, quality: &Tessellation) -> Option<Mesh> {
-        mesher::tessellate(self, quality).map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
+        mesher::tessellate(self, quality, None).map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
     }
 
     /// The body's mesh from SMLib's tessellator, whatever its faces.
