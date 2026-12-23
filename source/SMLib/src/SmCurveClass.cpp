@@ -20919,7 +20919,7 @@ SmFaceBoundaryBoxes::SmFaceBoundaryBoxes
       if ( !GetCurveBox( cpEdge->GetCurve(), cpEdge->GetInterval(), m_sEdgeBoxes[ii] ) )
         { m_bComplete = FALSE; }
       else
-        { m_sEdgeBoxes[ii].ExpandAbsolute( SmTol::GetZoneTol3d( cpEdge ) ); }
+        { m_sEdgeBoxes[ii].ExpandAbsolute( SmTol::GetZoneTol3d( cpEdge ) ).ExpandAbsolute( SM_EFF_ZERO ); }
     }
   m_sVertexTols.SetSize( m_sVertices.GetSize() );
   for ( ULONG ii = 0; ii < m_sVertices.GetSize(); ii++ )
@@ -20931,8 +20931,9 @@ PURPOSE: The edges and vertices of the face near a 3D curve (smlib-rs).
 
 NOTES: Those left out lie farther from the curve's box than the sum of the
    classification's SrcZoneTol3d and their own ZoneTol3d, the XSectTol3d
-   that IntersectEdges() and IntersectVertices() solve with. The box is
-   grown by a hair more than that so rounding never leaves one out.
+   that IntersectEdges() and IntersectVertices() solve with. The boxes are
+   grown by a hair more than that so rounding never leaves one out; those
+   of the edges once, when they are built, as each curve looks at them all.
 ***********************************************************************/
 SmBoolean SmFaceBoundaryBoxes::GetNear
   (const SmCurveClassification & crCurveClassification,  // in : 3D curve being classified against the face
@@ -20953,9 +20954,7 @@ SmBoolean SmFaceBoundaryBoxes::GetNear
     }
   for ( ULONG ii = 0; ii < m_sEdges.GetSize(); ii++ )
     {
-      SmExtent3d sEdgeBox = m_sEdgeBoxes[ii];
-      sEdgeBox.ExpandAbsolute( SM_EFF_ZERO );
-      if ( !sEdgeBox.AreDisjoint( sCurveBox ) )
+      if ( !m_sEdgeBoxes[ii].AreDisjoint( sCurveBox ) )
         { rEdges.Add( m_sEdges[ii] ); }
     }
   return TRUE;

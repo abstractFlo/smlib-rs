@@ -84,6 +84,10 @@ NVIDIA's its SMLib is based on.
   where two hits come close enough to need it. Measured in cadler (median of 3 cold runs): a knob
   with 48 rounded edges 6611 → 6247 ms (its rounds 5861 → 5515), a heatsink's rounds 900 →
   624 ms, an organizer's chamfers 616 → 530 ms, the 600 holes' pattern 4448 → 3743 ms.
+- Booleans take less time where many outlines stand on a face with many edges, as letters on a sign do,
+  with the same results: the boxes of the face's edges are grown once, not for each curve that is held
+  against them. Measured on one machine (median of 5 alternating runs, before → after): 30 combs of 50
+  edges put on a plate with as many cut into it 7211 → 6338 ms.
 - Rounds take less time where faces have many trim curves, with the same results: whether a curve
   is straight is worked out once per curve and kept until the curve changes. Measured in cadler
   (median of 3 cold runs): a knob's 48 rounds 5576 → 4953 ms.

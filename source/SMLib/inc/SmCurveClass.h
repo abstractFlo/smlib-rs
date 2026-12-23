@@ -932,7 +932,7 @@ public:
 
 private:
   SmTArray<SmEdge*>    m_sEdges ;       // the face's edges
-  SmTArray<SmExtent3d> m_sEdgeBoxes ;   // their boxes, grown by each edge's ZoneTol3d
+  SmTArray<SmExtent3d> m_sEdgeBoxes ;   // their boxes, grown by each edge's ZoneTol3d and a hair
   SmTArray<SmVertex*>  m_sVertices ;    // the face's vertices
   SmTArray<double>     m_sVertexTols ;  // their ZoneTol3d
   SmBoolean            m_bComplete ;    // TRUE = every edge has a box

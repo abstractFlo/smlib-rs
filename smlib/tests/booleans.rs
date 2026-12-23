@@ -180,3 +180,45 @@ fn rod_a_hair_beside_the_middle_of_its_hole() {
     assert!((volume(&body) - expected).abs() < 2e-3, "volume {}, expected {expected}", volume(&body));
     thread::bury();
 }
+
+/// A comb of so many teeth, 2 mm high and with 1 mm of spine, from its lower left corner.
+fn comb([x, y, z]: Point, teeth: usize) -> Brep {
+    let mut points = vec![[x, y, z], [x + 0.8 * teeth as f64, y, z]];
+    for tooth in (0..teeth).rev() {
+        let left = x + 0.8 * tooth as f64;
+        points.extend([[left + 0.8, y + 1.0, z], [left + 0.4, y + 1.0, z], [left + 0.4, y + 5.0, z], [left, y + 5.0, z]]);
+    }
+    let sides: Vec<_> = (0..points.len()).map(|index| create_line_segment(points[index], points[(index + 1) % points.len()]).unwrap()).collect();
+    taper_extrude(&sides, 2.0, 0.0, 3, false).unwrap()
+}
+
+/// A sign: combs stand on a plate and reach over others that are cut into it. Each edge that one stands on is held
+/// against those of the plate's top that lie near it, and each that it crosses is found.
+#[test]
+fn raised_letters_that_reach_over_engraved_ones() {
+    thread::start();
+    const TEETH: usize = 12;
+    let combs = |x: f64, y: f64, z: f64| {
+        let row = (0..4).map(|column| comb([x + 12.0 * f64::from(column), y, z], TEETH));
+        merge_breps(row.collect(), BooleanOp::Union).map_err(|(error, _)| error).unwrap()
+    };
+    let plate = create_box([0.0; 3], 49.0, 10.0, 5.0).unwrap();
+    let engraved = boolean_difference(plate, combs(1.0, 1.0, 4.0)).unwrap();
+    let sign = boolean_union(engraved, combs(1.2, 3.5, 5.0)).unwrap();
+    assert!(sign.is_manifold_solid());
+    // 1 mm deep is cut away, 2 mm high is put on
+    let area = TEETH as f64 * (0.8 + 0.4 * 4.0);
+    let exact = 490.0 * 5.0 + 4.0 * area;
+    assert!((volume(&sign) - exact).abs() < 1e-4, "volume {}, exact {exact}", volume(&sign));
+    // the spine lies over 0.4 mm of each tooth but for 0.2 mm of the first, the teeth over 0.2 mm by 1.5 mm
+    let shared = TEETH as f64 * (0.4 + 0.2 * 1.5) - 0.2;
+    // what is left of the plate's top, and the ceilings over what is cut away
+    let exact = 490.0 - 4.0 * (2.0 * area - shared) + 4.0 * shared;
+    let is_level = |face: &Face| {
+        let (low, high) = face.bounding_box(true).unwrap();
+        (low[2] - 5.0).abs() < 1e-6 && (high[2] - 5.0).abs() < 1e-6
+    };
+    let level: f64 = sign.faces().iter().filter(|face| is_level(face)).map(|face| face.area(1e-9).unwrap()).sum();
+    assert!((level - exact).abs() < 1e-4, "at the plate's top {level}, exact {exact}");
+    thread::bury();
+}
