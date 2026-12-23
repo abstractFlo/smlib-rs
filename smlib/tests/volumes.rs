@@ -196,3 +196,29 @@ fn chamfered_hole_rim() {
     drop(body);
     thread::bury();
 }
+
+/// Between a cylinder's faces and any level lie the prisms under its two ends, and beside its upright wall nothing; the
+/// faces have the whole volume together however it is turned.
+#[test]
+fn volume_by_faces() {
+    thread::start();
+    let (radius, height, foot) = (3.0, 8.0, 5.0);
+    let mut body = create_cylinder([1.0, 2.0, foot], radius, height).unwrap();
+    let disc = PI * radius * radius;
+    let shares = |body: &Brep, level: f64| {
+        let mut shares: Vec<f64> = body.faces().iter().map(|face| face.volume_above(level, 1e-8).unwrap()).collect();
+        shares.sort_by(f64::total_cmp);
+        shares
+    };
+    for (level, exact) in [(foot, [0.0, 0.0, disc * height]), (90.0, [disc * (foot + height - 90.0), 0.0, disc * (90.0 - foot)])] {
+        for (share, exact) in shares(&body, level).iter().zip(exact) {
+            assert!((share - exact).abs() < 1e-6 * disc * height, "above {level}: {share} against {exact}");
+        }
+    }
+    body.rotate([0.0, 0.0, 0.0], [1.0, 2.0, 0.5], 40.0).unwrap();
+    let turned = shares(&body, -3.0);
+    assert!(turned.iter().all(|share| share.abs() > 1.0));
+    assert!(relative_error(turned.iter().sum(), disc * height) < 1e-6);
+    drop(body);
+    thread::bury();
+}

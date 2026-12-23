@@ -37,6 +37,15 @@ NVIDIA's its SMLib is based on.
   (chord 0.036 mm, 3°, median of 3): 20.4 s and 1.79 million triangles → 3.4 s and 1.46 million
   triangles, closed and within the chord. A body that goes to SMLib costs no more than before.
   `Brep::tessellate_by_mesher` and `Brep::tessellate_by_kernel` choose one of the two.
+- The crate's own mesher works out once what a body has at several places, such as the walls and
+  rims of a pattern of holes: the samples along equal edges, the measures of equal free-form
+  surfaces and the triangles of equal faces, on planes, cones, cylinders, spheres and tori also
+  where they are turned. Equal means that every number they follow from is the same within 1e-9;
+  each face keeps the points of its own edges, so the mesh is as closed as before.
+  `Mesh::repeated_faces` tells how many faces took over the triangles of another one.
+- `Surface::nurbs` tells a b-spline surface's control points, knots and degrees.
+- `Face::volume_above` tells the volume between a face of a solid and a level plane: the share of the
+  solid's volume that this face stands for, for a check of a few faces without the whole body.
 - `Surface::analytic` tells the exact plane, cone or cylinder, sphere or torus behind a surface
   (`Analytic`, placed by a `Frame`), also where SMLib keeps it as a general surface of revolution
   (rounds) or of extrusion (the sides of a swept sketch).

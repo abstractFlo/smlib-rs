@@ -458,6 +458,31 @@ int cs_face_area(const CsFace* value, double accuracy, double* area)
     CS_CATCH("SmApiFaceComputeArea")
 }
 
+int cs_face_volume_above(const CsFace* value, double level, double accuracy, double* volume)
+{
+    *volume = 0.0;
+    CS_TRY
+    const SmFace* face = asFace(value);
+    SmFaceuse* upward = face->GetUpwardFaceuse();
+    SmFaceuse* sides[2] = {upward, upward->GetMate()};
+    const bool solid[2] = {!sides[0]->GetShell()->GetRegion()->IsVoid(), !sides[1]->GetShell()->GetRegion()->IsVoid()};
+    if (solid[0] == solid[1])
+        return 0;
+    // as SmBrep::ComputePreciseProperties asks each of its faces
+    SmExtent3d box;
+    CS_CHECK("SmFace::CalculateBoundingBox", asFace(value)->CalculateBoundingBox(box));
+    const SmVector3d size = box.GetSize();
+    const double longest = smos_Max(size.z, smos_Max(size.x, size.y));
+    double area = 0.0, share = 0.0;
+    SmTArray<SmVector3d> moments;
+    moments.SetSize(8);
+    CS_CHECK("SmFace::ComputePreciseProperties",
+             face->ComputePreciseProperties(sides[solid[0] ? 0 : 1]->GetOrientation(), accuracy, SmPoint3d(0.0, 0.0, level), longest * longest / 100.0, 0.0, area, share, moments, SM_PPF_VOLUME));
+    *volume = share;
+    return 0;
+    CS_CATCH("SmFace::ComputePreciseProperties")
+}
+
 int cs_face_centroid(const CsFace* value, double accuracy, double centroid[3])
 {
     CS_TRY
@@ -786,6 +811,39 @@ static void putFrame(const SmAxis2Placement& placement, double frame[12])
     const SmVector3d zAxis = placement.GetZAxis();
     const double values[12] = {origin.x, origin.y, origin.z, xAxis.x, xAxis.y, xAxis.z, yAxis.x, yAxis.y, yAxis.z, zAxis.x, zAxis.y, zAxis.z};
     std::memcpy(frame, values, sizeof(values));
+}
+
+int cs_surface_nurbs(const CsSurface* value, double* points, size_t pointCapacity, size_t pointCounts[2],
+                     double* knots, size_t knotCapacity, size_t knotCounts[2], uint32_t degrees[2])
+{
+    CS_TRY
+    SmBSplineSurface* spline = dynamic_cast<SmBSplineSurface*>(asSurface(value));
+    if (!spline)
+        return failWith("SmBSplineSurface", "not a b-spline");
+    const NL_SURFACE* surface = spline->GetOrCreateGwNurbPointer();
+    const NL_CNET* net = surface->net;
+    pointCounts[0] = static_cast<size_t>(net->n) + 1;
+    pointCounts[1] = static_cast<size_t>(net->m) + 1;
+    knotCounts[0] = static_cast<size_t>(surface->knu->m) + 1;
+    knotCounts[1] = static_cast<size_t>(surface->knv->m) + 1;
+    degrees[0] = static_cast<uint32_t>(surface->p);
+    degrees[1] = static_cast<uint32_t>(surface->q);
+    if (pointCounts[0] * pointCounts[1] > pointCapacity || knotCounts[0] + knotCounts[1] > knotCapacity)
+        return 0;
+    for (size_t u = 0; u < pointCounts[0]; ++u)
+        for (size_t v = 0; v < pointCounts[1]; ++v)
+        {
+            const NL_CPOINT& control = net->Pw[u][v];
+            const double weight = control.w != NL_NOW ? control.w : 1.0;
+            *points++ = control.x / weight;
+            *points++ = control.y / weight;
+            *points++ = control.z / weight;
+            *points++ = weight;
+        }
+    knots = std::copy(surface->knu->U, surface->knu->U + knotCounts[0], knots);
+    std::copy(surface->knv->U, surface->knv->U + knotCounts[1], knots);
+    return 0;
+    CS_CATCH("SmBSplineSurface")
 }
 
 int cs_surface_analytic(const CsSurface* value, double frame[12], double sizes[2])

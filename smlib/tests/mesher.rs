@@ -383,3 +383,71 @@ fn leaves_other_bodies_to_smlib() {
     drop((cylinder, moved));
     thread::bury();
 }
+
+/// A plate drilled at these places by holes of radius 2, their rims at the top rounded by 0.5, turned as a
+/// whole about an axis that is none of its own.
+fn perforated_plate(holes: &[[f64; 2]], turned_deg: f64) -> Brep {
+    let mut body = create_box([0.0, 0.0, 0.0], 60.0, 40.0, 5.0).unwrap();
+    for &[x, y] in holes {
+        body = boolean_difference(body, create_cylinder([x, y, -1.0], 2.0, 7.0).unwrap()).unwrap();
+    }
+    let near_a_hole = |point: [f64; 3]| holes.iter().any(|&[x, y]| (point[0] - x).hypot(point[1] - y) < 2.01);
+    let rims = edges_where(&body, |start, end| start[2] > 4.99 && end[2] > 4.99 && near_a_hole(start) && near_a_hole(end));
+    body.fillet_edges(&rims, 0.5, CrossSection::Circular, 1, 1.0).unwrap();
+    body.rotate([3.0, -7.0, 2.0], [1.0, 2.0, 3.0], turned_deg).unwrap();
+    body
+}
+
+/// Equal holes are triangulated once, wherever they lie and however the body is turned, and the mesh is no
+/// less right for it.
+#[test]
+fn triangulates_equal_faces_once() {
+    use std::f64::consts::PI;
+    let holes: Vec<[f64; 2]> = (0..12).map(|index| [7.0 + 14.3 * f64::from(index % 4), 7.1 + 12.9 * f64::from(index / 4)]).collect();
+    // what a rounded rim takes: its section by the way of its centroid round the hole
+    let section = (1.0 - PI / 4.0) * 0.25;
+    let centroid = 0.5 * (10.0 - 3.0 * PI) / (12.0 - 3.0 * PI);
+    let volume = 60.0 * 40.0 * 5.0 - 12.0 * (PI * 4.0 * 5.0 + section * 2.0 * PI * (2.0 + centroid));
+    for turned_deg in [0.0, 31.0] {
+        let body = perforated_plate(&holes, turned_deg);
+        assert!((body.volume(1e-9).unwrap() - volume).abs() < 1e-6 * volume);
+        for (chord, angle_deg, relative) in [(0.05, 15.0, 1e-2), (0.002, 3.0, 1e-3)] {
+            assert_faithful("a perforated plate", &body, chord, angle_deg, relative);
+            let mesh = body.tessellate_by_mesher(&quality(chord, angle_deg)).unwrap();
+            // of the 30 faces the top, the bottom, four sides, a wall and a rim at the most
+            let worked_out = body.face_count() - mesh.repeated_faces();
+            assert!((4..=8).contains(&worked_out), "{worked_out} of {} faces at {turned_deg} degrees", body.face_count());
+        }
+    }
+}
+
+/// Holes that differ by a hair are not taken for each other: each point lies on its own hole.
+#[test]
+fn keeps_nearly_equal_faces_apart() {
+    let mut body = create_box([0.0, 0.0, 0.0], 60.0, 20.0, 5.0).unwrap();
+    let holes = [(10.0, 3.0), (25.0, 3.0 + 1e-6), (40.0, 3.0 - 1e-6)];
+    for (x, radius) in holes {
+        body = boolean_difference(body, create_cylinder([x, 9.0, -1.0], radius, 7.0).unwrap()).unwrap();
+    }
+    assert_faithful("three holes", &body, 0.01, 5.0, 1e-3);
+    let mesh = body.tessellate_by_mesher(&quality(0.01, 5.0)).unwrap();
+    let walls = body.faces().iter().filter(|face| !face.surface().is_planar()).count();
+    assert_eq!(walls, 3);
+    // the two long sides, and the two short ones, can be one
+    assert!(mesh.repeated_faces() <= 2, "{}", mesh.repeated_faces());
+}
+
+/// SMLib runs through each arc of a union from 0 to 1: those of one circle differ in nothing but where they lie.
+#[test]
+fn tells_arcs_of_one_circle_apart() {
+    let (radius, half_width) = (5.0_f64, 1.0_f64);
+    let slab = create_box([-9.0, -half_width, 0.0], 18.0, 2.0 * half_width, 4.0).unwrap();
+    let body = boolean_union(slab, create_cylinder([0.0, 0.0, 0.0], radius, 8.0).unwrap()).unwrap();
+    // the part of the disc that the slab runs through
+    let shared = 2.0 * (half_width * (radius.powi(2) - half_width.powi(2)).sqrt() + radius.powi(2) * (half_width / radius).asin());
+    let volume = std::f64::consts::PI * radius.powi(2) * 8.0 + (18.0 * 2.0 * half_width - shared) * 4.0;
+    assert!((body.volume(1e-9).unwrap() - volume).abs() < 1e-6 * volume);
+    for (chord, angle_deg, relative) in [(0.05, 15.0, 2e-2), (0.002, 3.0, 1e-3)] {
+        assert_faithful("a post through a slab", &body, chord, angle_deg, relative);
+    }
+}

@@ -4,7 +4,7 @@
 //! its faces, so the mesh is closed (edges.rs); each face's loops are laid out in a chart of its
 //! surface (chart.rs, loops.rs) and triangulated there, constrained Delaunay, then refined where a
 //! triangle strays further from the surface than the chord or bends more than the angle
-//! (faces.rs). A body it does not cover (a whole sphere, loops that do not bound a face as
+//! (faces.rs). What the body has at several places is worked out once (repeats.rs). A body it does not cover (a whole sphere, loops that do not bound a face as
 //! expected, triangles bounded in length or shape) gives None and goes to SMLib's tessellator.
 
 mod chart;
@@ -12,9 +12,11 @@ mod edges;
 mod faces;
 mod loops;
 mod outline;
+mod repeats;
 
 use crate::{Brep, Edge, Face, Point, Tessellation, Vertex};
 use chart::Chart;
+use repeats::Repeats;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::hash::BuildHasherDefault;
@@ -25,6 +27,8 @@ pub(crate) struct MeshArrays {
     pub normals: Vec<f32>,
     pub stream: Vec<i32>,
     pub face_ids: Vec<i32>,
+    /// how many faces took over the triangles of an equal one
+    pub repeated_faces: usize,
 }
 
 /// The tolerances asked for, angles in radians.
@@ -79,24 +83,26 @@ pub(crate) fn tessellate(body: &Brep, quality: &Tessellation) -> Option<MeshArra
     }
     let limits = Limits::new(body, quality)?;
     let faces = body.faces();
+    let mut repeats = Repeats::new();
     let mut needs: HashMap<Face, FaceNeeds> = HashMap::with_capacity(faces.len());
     for face in &faces {
-        needs.insert(*face, face_needs(face, &limits)?);
+        needs.insert(*face, face_needs(face, &limits, &mut repeats)?);
     }
     let mut points: Vec<Point> = Vec::new();
     let mut vertex_indices: HashMap<Vertex, u32> = HashMap::new();
     let mut samples: HashMap<Edge, edges::EdgeSamples> = HashMap::new();
     for edge in body.edges() {
         let around: Vec<FaceNeeds> = edge.faces().iter().filter_map(|face| needs.get(face).copied()).collect();
-        let sampled = edges::sample_edge(&edge, &limits, &around, &mut points, &mut vertex_indices)?;
+        let sampled = edges::sample_edge(&edge, &limits, &around, &mut repeats, &mut points, &mut vertex_indices)?;
         samples.insert(edge, sampled);
     }
     let boundary_points = points.len();
-    let mut mesh = MeshArrays { points: Vec::new(), normals: Vec::new(), stream: Vec::new(), face_ids: Vec::new() };
+    let mut mesh = MeshArrays { points: Vec::new(), normals: Vec::new(), stream: Vec::new(), face_ids: Vec::new(), repeated_faces: 0 };
     for (face_id, face) in faces.iter().enumerate() {
         let face_needs = &needs[face];
-        faces::mesh_face(face, face_id as i32, face_needs, &samples, &limits, &mut points, &mut mesh).or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
+        faces::mesh_face(face, face_id as i32, face_needs, &samples, &limits, &mut repeats, &mut points, &mut mesh).or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
     }
+    mesh.repeated_faces = repeats.taken_over;
     // free-form faces run out to such tips; a body of planes and rounds can have a great many triangles
     if needs.values().any(|face_needs| matches!(face_needs.chart, Chart::Free(_))) {
         cancel_opposites(&mut mesh, boundary_points);
@@ -136,8 +142,8 @@ fn cancel_opposites(mesh: &mut MeshArrays, boundary_points: usize) {
 }
 
 /// A face's chart and its steps, its v range told by its corners.
-fn face_needs<'body>(face: &Face<'body>, limits: &Limits) -> Option<FaceNeeds<'body>> {
-    let chart = Chart::for_face(face, limits)?;
+fn face_needs<'body>(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<'body>) -> Option<FaceNeeds<'body>> {
+    let chart = Chart::for_face(face, limits, repeats)?;
     let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
     for vertex in face.vertices() {
         if let Some([_, v]) = chart.parameters(vertex.point().ok()?) {

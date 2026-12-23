@@ -47,14 +47,14 @@ pub(super) struct Boundary {
 }
 
 /// The face's loops laid out, or None where they do not bound it as this mesher expects.
-pub(super) fn boundary(face: &Face, needs: &FaceNeeds, samples: &HashMap<Edge, EdgeSamples>, limits: &Limits, points: &[Point]) -> Option<Boundary> {
+pub(super) fn boundary(needs: &FaceNeeds, loops: &[Vec<LoopPoint>], limits: &Limits, points: &[Point]) -> Option<Boundary> {
     let chart = &needs.chart;
     let pole_step = needs.steps[0].unwrap_or(limits.surface_angle);
     let mut layouts = Vec::new();
     // how many layouts the outer loop, which comes first, gave
     let mut outer_layouts = None;
-    for loop_edges in face.boundary_loops().ok()? {
-        let (globals, known): (Vec<u32>, Vec<Option<[f64; 2]>>) = loop_points(face, &loop_edges, samples)?.into_iter().unzip();
+    for loop_points in loops {
+        let (globals, known): (Vec<u32>, Vec<Option<[f64; 2]>>) = loop_points.iter().copied().unzip();
         layouts.extend(lay_out(chart, globals, &known, points, limits, pole_step)?);
         outer_layouts.get_or_insert(layouts.len());
     }
@@ -162,7 +162,12 @@ fn open_band(first: &Layout, second: &Layout, holes: &[&Layout]) -> (Layout, Lay
 }
 
 /// A point of a loop: its index, and its parameters where its edge tells them.
-type LoopPoint = (u32, Option<[f64; 2]>);
+pub(super) type LoopPoint = (u32, Option<[f64; 2]>);
+
+/// The points of the face's loops, the outer one first.
+pub(super) fn points_around(face: &Face, samples: &HashMap<Edge, EdgeSamples>) -> Option<Vec<Vec<LoopPoint>>> {
+    face.boundary_loops().ok()?.iter().map(|loop_edges| loop_points(face, loop_edges, samples)).collect()
+}
 
 /// The points of a loop, each once, in order round it.
 fn loop_points(face: &Face, loop_edges: &[(Edge, bool)], samples: &HashMap<Edge, EdgeSamples>) -> Option<Vec<LoopPoint>> {

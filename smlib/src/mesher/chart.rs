@@ -6,9 +6,10 @@
 //! parameters SMLib gives it, evaluated by SMLib.
 
 use super::loops::unwrapped;
+use super::repeats::{plane_of, Repeats, SurfacePlace};
 use super::{angle_step, trace, Limits};
 use crate::analytic::{combine, cross, dot, length, normalized, subtract, Analytic, Frame};
-use crate::{Edge, Face, Point, Surface, Vector};
+use crate::{Edge, Face, Point, Surface, SurfaceKind, Vector};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy)]
@@ -38,6 +39,8 @@ pub(super) struct FreeForm<'body> {
     lengths: [f64; 2],
     turning: [f64; 2],
     poles: [Option<Point>; 2],
+    /// None for a surface that is not compared with others
+    place: Option<SurfacePlace>,
 }
 
 impl std::fmt::Debug for Chart<'_> {
@@ -82,7 +85,22 @@ const NEAREST_STEPS: usize = 5;
 const HARDLY_NEARER: f64 = 0.999;
 
 impl<'body> FreeForm<'body> {
-    fn new(face: &Face<'body>) -> Option<FreeForm<'body>> {
+    pub(super) fn place(&self) -> Option<SurfacePlace> {
+        self.place
+    }
+
+    pub(super) fn placed(self, place: SurfacePlace) -> Self {
+        FreeForm { place: Some(place), ..self }
+    }
+
+    /// The layout of an equal surface at another place.
+    pub(super) fn moved_to<'other>(&self, surface: Surface<'other>, place: SurfacePlace) -> FreeForm<'other> {
+        let way = self.place.map_or([0.0; 3], |own| place.way_from(&own));
+        let poles = self.poles.map(|pole| pole.map(|pole| combine(pole, &[(1.0, way)])));
+        FreeForm { surface, poles, place: Some(place), ..*self }
+    }
+
+    pub(super) fn new(face: &Face<'body>) -> Option<FreeForm<'body>> {
         let (in_u, in_v) = face.surface().is_periodic();
         let free = FreeForm::laid_out(face, in_v && !in_u)?;
         // a side that shrinks to a point (a pole: a surface turned round an axis it touches, a patch
@@ -106,7 +124,7 @@ impl<'body> FreeForm<'body> {
         let order = |pair: [f64; 2]| if swapped { [pair[1], pair[0]] } else { pair };
         let periods = order([if in_u { high[0] - low[0] } else { 0.0 }, if in_v { high[1] - low[1] } else { 0.0 }]);
         let (low, high) = (order(low), order(high));
-        let mut free = FreeForm { surface, swapped, low, high, periods, lengths: [1.0, 1.0], turning: [0.0, 0.0], poles: [None; 2] };
+        let mut free = FreeForm { surface, swapped, low, high, periods, lengths: [1.0, 1.0], turning: [0.0, 0.0], poles: [None; 2], place: None };
         // over a grid on the face's part of the domain: the mean length of a unit of u and of v, and
         // the most its normal turns per unit of each
         let (face_low, face_high) = face.uv_domain();
@@ -380,9 +398,17 @@ impl<'body> FreeForm<'body> {
 
 impl<'body> Chart<'body> {
     /// The chart for a face, or None where none covers the face (a whole sphere).
-    pub(super) fn for_face(face: &Face<'body>, limits: &Limits) -> Option<Chart<'body>> {
-        let Some(shape) = face.surface().analytic() else {
-            return FreeForm::new(face).map(Chart::Free);
+    pub(super) fn for_face(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<'body>) -> Option<Chart<'body>> {
+        let surface = face.surface();
+        let Some(shape) = surface.analytic() else {
+            if surface.kind() != SurfaceKind::BSpline {
+                return FreeForm::new(face).map(Chart::Free);
+            }
+            let spline = surface.nurbs().ok()?;
+            return match plane_of(&spline) {
+                Some(plane) => Some(Chart::Own(plane)),
+                None => repeats.free_form(face, &spline).map(Chart::Free),
+            };
         };
         let Analytic::Sphere { frame, radius } = shape else {
             return Some(Chart::Own(shape));
@@ -437,6 +463,17 @@ impl<'body> Chart<'body> {
             return Some(Chart::Stereographic { frame, radius, whole: true });
         }
         trace("a sphere's face covers every point it could be seen from")
+    }
+
+    /// The kind of an exact shape, its sizes and where it lies; None for a free-form surface.
+    pub(super) fn exact_shape(&self) -> Option<(usize, [f64; 2], Frame)> {
+        match *self {
+            Chart::Own(Analytic::Plane(frame)) => Some((0, [0.0; 2], frame)),
+            Chart::Own(Analytic::Cone { frame, radius, slope }) => Some((1, [radius, slope], frame)),
+            Chart::Own(Analytic::Sphere { frame, radius }) | Chart::Stereographic { frame, radius, .. } => Some((2, [radius, 0.0], frame)),
+            Chart::Own(Analytic::Torus { frame, major, minor }) => Some((3, [major, minor], frame)),
+            Chart::Free(_) => None,
+        }
     }
 
     /// Whether this is a whole sphere's chart, which lays out no loops (`faces::mesh_whole_sphere`).

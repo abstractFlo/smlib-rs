@@ -59,6 +59,10 @@ int cs_brep_read(const char* path, int ascii, CsBrep** result);
 /* ---- faces ---- */
 int cs_face_bounding_box(const CsFace* face, int tight, double box[6]);
 int cs_face_area(const CsFace* face, double accuracy, double* area);
+/* the volume between a face and the plane z = level: added where the face looks up, taken away where it looks down,
+   and the other way round below the plane. The faces of a solid have the solid's together. 0 for a face with material
+   on both sides or on none. */
+int cs_face_volume_above(const CsFace* face, double level, double accuracy, double* volume);
 int cs_face_centroid(const CsFace* face, double accuracy, double centroid[3]);
 const CsSurface* cs_face_surface(const CsFace* face);
 void cs_face_uv_domain(const CsFace* face, double domain[4]);
@@ -92,6 +96,10 @@ int cs_surface_closest_point(const CsSurface* surface, const double point[3], do
 void cs_surface_periodic(const CsSurface* surface, int* in_u, int* in_v);
 /* 0 other, 1 plane, 2 cylinder, 3 cone, 4 sphere, 5 torus, 6 b-spline, 7 offset, 8 extrusion, 9 revolution */
 int cs_surface_kind(const CsSurface* surface);
+/* a b-spline's control points (x, y, z, w each, v running fastest), how many along u and along v, the
+   knots of u and then those of v, and both degrees */
+int cs_surface_nurbs(const CsSurface* surface, double* points, size_t point_capacity, size_t point_counts[2],
+                     double* knots, size_t knot_capacity, size_t knot_counts[2], uint32_t degrees[2]);
 /* The exact shape behind an analytic surface: 0 none, 1 plane, 2 cone or cylinder, 3 sphere, 4 torus,
    5 another surface of revolution (only its frame, z its axis), 6 an extrusion (only frame's z: its
    direction).

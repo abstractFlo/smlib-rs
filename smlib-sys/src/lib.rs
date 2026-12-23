@@ -105,6 +105,7 @@ extern "C" {
 
     pub fn cs_face_bounding_box(face: *const CsFace, tight: c_int, bounds: *mut f64) -> c_int;
     pub fn cs_face_area(face: *const CsFace, accuracy: f64, area: *mut f64) -> c_int;
+    pub fn cs_face_volume_above(face: *const CsFace, level: f64, accuracy: f64, volume: *mut f64) -> c_int;
     pub fn cs_face_centroid(face: *const CsFace, accuracy: f64, centroid: *mut f64) -> c_int;
     pub fn cs_face_surface(face: *const CsFace) -> *const CsSurface;
     pub fn cs_face_uv_domain(face: *const CsFace, domain: *mut f64);
@@ -146,6 +147,16 @@ extern "C" {
     ) -> c_int;
     pub fn cs_surface_periodic(surface: *const CsSurface, in_u: *mut c_int, in_v: *mut c_int);
     pub fn cs_surface_kind(surface: *const CsSurface) -> c_int;
+    pub fn cs_surface_nurbs(
+        surface: *const CsSurface,
+        points: *mut f64,
+        point_capacity: usize,
+        point_counts: *mut usize,
+        knots: *mut f64,
+        knot_capacity: usize,
+        knot_counts: *mut usize,
+        degrees: *mut u32,
+    ) -> c_int;
     pub fn cs_surface_analytic(surface: *const CsSurface, frame: *mut f64, sizes: *mut f64) -> c_int;
 
     pub fn cs_edge_bounding_box(edge: *const CsEdge, tight: c_int, bounds: *mut f64) -> c_int;

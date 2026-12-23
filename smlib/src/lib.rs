@@ -937,6 +937,14 @@ impl<'a> Face<'a> {
         Ok(area)
     }
 
+    /// The volume between this face of a solid and the plane z = `level`: above 0 where the face looks up above the
+    /// plane or down below it, else below 0. All faces have the solid's volume together. 0 for a face of no solid.
+    pub fn volume_above(&self, level: f64, accuracy: f64) -> Result<f64> {
+        let mut volume = 0.0;
+        check(unsafe { ffi::cs_face_volume_above(self.raw, level, accuracy, &mut volume) })?;
+        Ok(volume)
+    }
+
     pub fn centroid(&self, accuracy: f64) -> Result<Point> {
         let mut centroid = [0.0; 3];
         check(unsafe { ffi::cs_face_centroid(self.raw, accuracy, centroid.as_mut_ptr()) })?;
@@ -1139,6 +1147,41 @@ impl Surface<'_> {
         let mut distance = 0.0;
         check(unsafe { ffi::cs_surface_closest_point(self.raw, point.as_ptr(), closest.as_mut_ptr(), uv.as_mut_ptr(), &mut has_uv, &mut distance) })?;
         Ok((closest, if has_uv != 0 { Some(uv) } else { None }, distance))
+    }
+
+    /// A b-spline's control points, knots and degrees; an error for a surface of another kind.
+    pub fn nurbs(&self) -> Result<NurbsSurface> {
+        // room for most at once: a round wall has 9 by 2 points
+        let (mut points, mut knots) = (vec![0.0; 4 * 64], vec![0.0; 64]);
+        loop {
+            let (mut counts, mut knot_counts, mut degrees) = ([0usize; 2], [0usize; 2], [0u32; 2]);
+            check(unsafe {
+                ffi::cs_surface_nurbs(
+                    self.raw,
+                    points.as_mut_ptr(),
+                    points.len() / 4,
+                    counts.as_mut_ptr(),
+                    knots.as_mut_ptr(),
+                    knots.len(),
+                    knot_counts.as_mut_ptr(),
+                    degrees.as_mut_ptr(),
+                )
+            })?;
+            let (values, knot_count) = (4 * counts[0] * counts[1], knot_counts[0] + knot_counts[1]);
+            if values > points.len() || knot_count > knots.len() {
+                (points, knots) = (vec![0.0; values], vec![0.0; knot_count]);
+                continue;
+            }
+            return Ok(NurbsSurface {
+                points: points[..values].chunks(4).map(|chunk| [chunk[0], chunk[1], chunk[2], chunk[3]]).collect(),
+                count_u: counts[0] as u32,
+                count_v: counts[1] as u32,
+                knots_u: knots[..knot_counts[0]].to_vec(),
+                knots_v: knots[knot_counts[0]..knot_count].to_vec(),
+                degree_u: degrees[0],
+                degree_v: degrees[1],
+            });
+        }
     }
 
     /// The exact shape behind a plane, cone or cylinder, sphere or torus, also where SMLib keeps it as
@@ -1889,6 +1932,15 @@ impl Mesh {
                 // SAFETY: `count` items at `data`, owned by the shim's struct that `self` keeps alive
                 unsafe { shim_slice(data, count) }
             }
+        }
+    }
+
+    /// How many faces took over the triangles of another one of the same shape in the body, laid on
+    /// their own surface: only the others were triangulated.
+    pub fn repeated_faces(&self) -> usize {
+        match &self.storage {
+            MeshStorage::Own(arrays) => arrays.repeated_faces,
+            MeshStorage::Kernel(_) => 0,
         }
     }
 }

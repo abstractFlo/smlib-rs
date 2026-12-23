@@ -3,6 +3,7 @@
 //! chord and angle, and for the steps each face's mesh takes across it.
 
 use super::chart::{Chart, Side};
+use super::repeats::{Between, Repeats};
 use super::{FaceNeeds, Limits};
 use crate::analytic::{cross, dot, length, subtract};
 use crate::{Edge, Face, Point, Vector, Vertex};
@@ -162,7 +163,8 @@ fn vertex_index<'body>(vertex: Vertex<'body>, points: &mut Vec<Point>, vertex_in
 }
 
 /// An edge's samples, its ends its vertices' points, the points between added to `points`.
-pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[FaceNeeds<'body>], points: &mut Vec<Point>, vertex_indices: &mut HashMap<Vertex<'body>, u32>) -> Option<EdgeSamples<'body>> {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[FaceNeeds<'body>], repeats: &mut Repeats, points: &mut Vec<Point>, vertex_indices: &mut HashMap<Vertex<'body>, u32>) -> Option<EdgeSamples<'body>> {
     let (first, last) = edge.parameter_range().ok()?;
     if first.is_nan() || last.is_nan() || last <= first {
         return None;
@@ -174,37 +176,50 @@ pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[
     let (start_point, end_point) = (start.point().ok()?, end.point().ok()?);
     let start_first = length(subtract(first_point, start_point)) + length(subtract(last_point, end_point)) <= length(subtract(first_point, end_point)) + length(subtract(last_point, start_point));
     let (first_vertex, last_vertex) = if start_first { (start, end) } else { (end, start) };
-    let mut corners = vec![(first, first_point)];
     if start == end {
-        // a closed edge: its ends meet, so its chord says nothing; an edge at a pole: nothing between
+        // an edge at a pole: nothing between its ends
         let middle = edge.point_at(0.5 * (first + last)).ok()?;
         if length(subtract(middle, first_point)) <= 16.0 * f64::EPSILON * (1.0 + length(first_point)) {
             let index = vertex_index(first_vertex, points, vertex_indices)?;
             return Some(EdgeSamples { indices: vec![index, index], parameters: Vec::new() });
         }
+    }
+    let ends = [(first, first_point), (last, last_point)];
+    let between = repeats.between_ends(edge, around, || sample_between(edge, limits, around, ends, start == end))?;
+    let mut indices = Vec::with_capacity(between.points.len() + 2);
+    indices.push(vertex_index(first_vertex, points, vertex_indices)?);
+    for point in between.points {
+        indices.push(points.len() as u32);
+        points.push(point);
+    }
+    indices.push(vertex_index(last_vertex, points, vertex_indices)?);
+    let parameters = between.parameters.into_iter().map(|(index, known)| (around[index].face, known)).collect();
+    Some(EdgeSamples { indices, parameters })
+}
+
+/// The samples of an edge between its ends, each given with its parameter.
+fn sample_between(edge: &Edge, limits: &Limits, around: &[FaceNeeds], [start, end]: [(f64, Point); 2], is_closed: bool) -> Option<Between> {
+    let (first, last) = (start.0, end.0);
+    let mut corners = vec![start];
+    if is_closed {
+        // its ends meet, so its chord says nothing
         for piece in 1..4 {
             let parameter = first + (last - first) * piece as f64 / 4.0;
             corners.push((parameter, edge.point_at(parameter).ok()?));
         }
     }
-    corners.push((last, last_point));
+    corners.push(end);
     let sides = around.iter().map(|needs| needs.chart.side_along(edge, limits)).collect();
     let walk = EdgeWalk { edge, range: (first, last), limits, around, sides, free_normals: RefCell::new(HashMap::new()) };
     let mut samples = vec![corners[0]];
     for pair in corners.windows(2) {
         walk.refine(pair[0], pair[1], 0, &mut samples)?;
     }
-    let mut indices = Vec::with_capacity(samples.len());
-    indices.push(vertex_index(first_vertex, points, vertex_indices)?);
-    for &(_, point) in &samples[1..samples.len() - 1] {
-        indices.push(points.len() as u32);
-        points.push(point);
-    }
-    indices.push(vertex_index(last_vertex, points, vertex_indices)?);
-    let parameters = around.iter().zip(&walk.sides).filter_map(|(needs, side)| {
+    let parameters = around.iter().zip(&walk.sides).enumerate().filter_map(|(index, (needs, side))| {
         let known: Vec<[f64; 2]> = samples.iter().map(|&(parameter, _)| side.map(|side| side.at(walk.share_of(parameter)))).collect::<Option<_>>()?;
         let mut placed = known.iter().zip(&samples);
-        placed.all(|(&at, &(_, point))| needs.chart.lies_at(at, point, limits)).then_some((needs.face, known))
+        placed.all(|(&at, &(_, point))| needs.chart.lies_at(at, point, limits)).then_some((index, known))
     });
-    Some(EdgeSamples { indices, parameters: parameters.collect() })
+    let parameters = parameters.collect();
+    Some(Between { points: samples[1..samples.len() - 1].iter().map(|&(_, point)| point).collect(), parameters })
 }

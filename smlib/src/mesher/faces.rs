@@ -7,6 +7,7 @@ use super::chart::Chart;
 use super::edges::{self, EdgeSamples};
 use super::loops::{self, Boundary};
 use super::outline::{Outline, Segment};
+use super::repeats::{face_form, Repeats};
 use super::{trace, FaceNeeds, Limits, MeshArrays};
 use crate::analytic::{self, dot, Frame};
 use crate::{Edge, Face, Point, Vector};
@@ -46,12 +47,12 @@ impl HasPosition for Site {
 /// mesh's points and the surface's normals there, and the scales that lay the parameters out in the
 /// triangulation's plane. The boundary and the seeds are gathered first (`edges` the boundary's
 /// sides by local index) and triangulated at once; refinement then inserts point by point.
-struct FaceMesh<'body> {
+pub(super) struct FaceMesh<'body> {
     chart: Chart<'body>,
     cdt: Cdt,
     parameters: Vec<[f64; 2]>,
-    globals: Vec<u32>,
-    normals: Vec<Vector>,
+    pub(super) globals: Vec<u32>,
+    pub(super) normals: Vec<Vector>,
     scales: [f64; 2],
     /// the boundary's points by position, each placed once
     placed: HashMap<(u64, u64), usize, BuildHasherDefault<IndexHasher>>,
@@ -201,12 +202,22 @@ impl<'body> FaceMesh<'body> {
 }
 
 /// The face's triangles added to the mesh, or None where this mesher does not cover the face.
-pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &HashMap<Edge, EdgeSamples>, limits: &Limits, points: &mut Vec<Point>, mesh: &mut MeshArrays) -> Option<()> {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &HashMap<Edge, EdgeSamples>, limits: &Limits, repeats: &mut Repeats, points: &mut Vec<Point>, mesh: &mut MeshArrays) -> Option<()> {
     let shape = &needs.chart;
     if shape.is_whole_sphere() {
         return mesh_whole_sphere(face, face_id, needs, samples, limits, points, mesh);
     }
-    let boundary = loops::boundary(face, needs, samples, limits, points)?;
+    let sense = sense(face, shape)?;
+    let loops = loops::points_around(face, samples)?;
+    let around: Vec<u32> = loops.iter().flatten().map(|&(global, _)| global).collect();
+    let form = face_form(shape, &loops, &around, points);
+    if let Some((known, place)) = form.as_ref().and_then(|(form, place)| Some((repeats.find_face(form)?, place))) {
+        let (globals, normals, triangles) = known.put_at(place, &around, points);
+        write_out(&globals, &normals, triangles, sense, face_id, mesh);
+        return Some(());
+    }
+    let boundary = loops::boundary(needs, &loops, limits, points)?;
     let (low, high) = (boundary.low, boundary.high);
     let steps = shape.steps(limits, low[1], high[1]);
     let scales = if let Some(lengths) = shape.lengths() {
@@ -234,22 +245,26 @@ pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &
     }
     let mut face_mesh = FaceMesh::new(*shape, scales);
     constrain_boundary(&mut face_mesh, shape, limits, &boundary, points)?;
-    let sense = sense(face, shape)?;
-    finish(face_mesh, steps, low, high, limits, sense, face_id, points, mesh)
+    let triangles = finish(&mut face_mesh, steps, low, high, limits, points)?;
+    write_out(&face_mesh.globals, &face_mesh.normals, &triangles, sense, face_id, mesh);
+    if let Some((form, place)) = form {
+        repeats.keep_face(form, &place, &around, &face_mesh, triangles, points);
+    }
+    Some(())
 }
 
-/// The face meshed from its boundary on: seeded, triangulated, refined and written out.
-#[allow(clippy::too_many_arguments)]
-fn finish(mut face_mesh: FaceMesh, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], limits: &Limits, sense: f64, face_id: i32, points: &mut Vec<Point>, mesh: &mut MeshArrays) -> Option<()> {
+/// The face meshed from its boundary on: seeded, triangulated and refined. Gives its triangles inside
+/// its loops by their corners' local indices, going round as the parameters do.
+fn finish(face_mesh: &mut FaceMesh, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], limits: &Limits, points: &mut Vec<Point>) -> Option<Vec<[usize; 3]>> {
     let shape = face_mesh.chart;
-    seed(&mut face_mesh, &shape, steps, low, high, limits, points)?;
+    seed(face_mesh, &shape, steps, low, high, limits, points)?;
     face_mesh.triangulate()?;
-    refine(&mut face_mesh, &shape, limits, points)?;
+    refine(face_mesh, &shape, limits, points)?;
     let mut inside = inside_triangles(&face_mesh.cdt);
-    leave_out_flaps_at_poles(&face_mesh, &mut inside);
-    unfolded(&face_mesh, &inside, &shape, limits, points)?;
-    write_out(&face_mesh, &inside, sense, face_id, mesh);
-    Some(())
+    leave_out_flaps_at_poles(face_mesh, &mut inside);
+    unfolded(face_mesh, &inside, &shape, limits, points)?;
+    let triangles = face_mesh.cdt.inner_faces().filter(|triangle| inside[triangle.fix().index()]);
+    Some(triangles.map(|triangle| triangle.vertices().map(|vertex| vertex.data().local)).collect())
 }
 
 /// A whole sphere, its one face bounded only by its seam from pole to pole: two halves, each seen
@@ -300,7 +315,8 @@ fn mesh_whole_sphere(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &Has
         let line: Vec<([f64; 2], u32)> = circle.iter().map(|&global| chart.parameters(points[global as usize]).map(|at| (at, global))).collect::<Option<_>>()?;
         face_mesh.constrain(&line)?;
         let sense = sense(face, &chart)?;
-        finish(face_mesh, needs.steps, [-1.0; 2], [1.0; 2], limits, sense, face_id, points, mesh)?;
+        let triangles = finish(&mut face_mesh, needs.steps, [-1.0; 2], [1.0; 2], limits, points)?;
+        write_out(&face_mesh.globals, &face_mesh.normals, &triangles, sense, face_id, mesh);
     }
     Some(())
 }
@@ -764,26 +780,26 @@ fn sense(face: &Face, shape: &Chart) -> Option<f64> {
     (agreement.abs() >= 0.5).then(|| agreement.signum())
 }
 
-/// The triangles inside the loops, wound and their normals turned to the face's outside.
-fn write_out(face_mesh: &FaceMesh, inside: &[bool], sense: f64, face_id: i32, mesh: &mut MeshArrays) {
-    let count = inside.iter().filter(|&&inside| inside).count();
-    mesh.stream.reserve(4 * count);
-    mesh.normals.reserve(9 * count);
-    mesh.face_ids.reserve(count);
-    for triangle in face_mesh.cdt.inner_faces().filter(|triangle| inside[triangle.fix().index()]) {
-        let mut corners = triangle.vertices().map(|vertex| vertex.data().local);
+/// The triangles between these points of the mesh, wound and the shape's normals there turned to the
+/// face's outside.
+fn write_out(globals: &[u32], normals: &[Vector], triangles: &[[usize; 3]], sense: f64, face_id: i32, mesh: &mut MeshArrays) {
+    mesh.stream.reserve(4 * triangles.len());
+    mesh.normals.reserve(9 * triangles.len());
+    mesh.face_ids.reserve(triangles.len());
+    for &triangle in triangles {
+        let mut corners = triangle;
         if sense < 0.0 {
             corners.swap(1, 2);
         }
-        let globals = corners.map(|local| face_mesh.globals[local]);
+        let ends = corners.map(|local| globals[local]);
         // a triangle on a pole's line is no triangle in space
-        if globals[0] == globals[1] || globals[1] == globals[2] || globals[0] == globals[2] {
+        if ends[0] == ends[1] || ends[1] == ends[2] || ends[0] == ends[2] {
             continue;
         }
         mesh.stream.push(3);
-        for (&local, &global) in corners.iter().zip(&globals) {
+        for (local, global) in corners.into_iter().zip(ends) {
             mesh.stream.push(global as i32);
-            mesh.normals.extend(face_mesh.normals[local].map(|coordinate| (coordinate * sense) as f32));
+            mesh.normals.extend(normals[local].map(|coordinate| (coordinate * sense) as f32));
         }
         mesh.face_ids.push(face_id);
     }
