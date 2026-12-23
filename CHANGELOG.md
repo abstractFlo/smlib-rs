@@ -38,7 +38,8 @@ NVIDIA's its SMLib is based on.
   triangles, closed and within the chord. A body that goes to SMLib costs no more than before.
   `Brep::tessellate_by_mesher` and `Brep::tessellate_by_kernel` choose one of the two.
 - `Brep::tessellate_by_face` meshes each face to a chord of its own, for a closed mesh that is fine only
-  where that matters.
+  where that matters. Where chords that coarse would make the borders of a face cross, as on a ring with a
+  thin wall, the body is meshed evenly, as `Brep::tessellate` does it.
 - The crate's own mesher works out once what a body has at several places, such as the walls and
   rims of a pattern of holes: the samples along equal edges, the measures of equal free-form
   surfaces and the triangles of equal faces, on planes, cones, cylinders, spheres and tori also

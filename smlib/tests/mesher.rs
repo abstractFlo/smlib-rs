@@ -446,6 +446,20 @@ fn meshes_each_face_to_a_chord_of_its_own() {
     assert!(4 * count(&mesh, false) < count(&fine_all_over, false), "{} of {}", count(&mesh, false), count(&fine_all_over, false));
 }
 
+/// A ring with a wall thinner than its coarse chords: where the outer rim runs across the inner one, the ring is meshed
+/// as finely as it was asked for all over, and by this crate's mesher as ever.
+#[test]
+fn meshes_evenly_where_coarse_faces_cross() {
+    let turns = [0.0, 156.0, 180.0, 336.0, 360.0];
+    let rim: Vec<_> = turns.windows(2).map(|ends| create_arc([0.0; 3], 40.0, ends[0], ends[1]).unwrap()).collect();
+    let disc = taper_extrude(&rim, 10.0, 0.0, 3, false).unwrap();
+    let ring = boolean_difference(disc, create_cylinder([0.0, 0.0, -1.0], 39.5, 12.0).unwrap()).unwrap();
+    let mesh = ring.tessellate_by_face(&quality(0.03, 20.0), &vec![0.6; ring.face_count()]).unwrap();
+    let even = ring.tessellate_by_mesher(&quality(0.03, 20.0)).unwrap();
+    assert_eq!(mesh.points(), even.points());
+    assert_eq!(mesh.stream(), even.stream());
+}
+
 /// A chord for each face, no more and no less.
 #[test]
 fn refuses_chords_that_are_not_one_for_each_face() {
