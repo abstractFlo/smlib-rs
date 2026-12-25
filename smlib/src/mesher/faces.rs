@@ -17,7 +17,8 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
-/// points one face may take
+/// points one face may be given inside; those on its boundary are there whatever is done to it, as many
+/// as its edges ask for
 const FACE_POINTS: usize = 200_000;
 /// rounds of refinement per face: a face not done by then goes to SMLib; a split that leaves its
 /// neighbour to be split next may walk round a face a triangle a round
@@ -124,9 +125,14 @@ impl<'body> FaceMesh<'body> {
         Some(local)
     }
 
+    /// Whether the face has been given all the points inside that it may take.
+    fn is_full(&self) -> bool {
+        self.parameters.len() - self.along.len() >= FACE_POINTS
+    }
+
     /// A point kept for the triangulation to come: its local index.
     fn gather(&mut self, parameters: [f64; 2], global: u32, normal: Vector) -> Option<usize> {
-        if !normal.iter().all(|coordinate| coordinate.is_finite()) || self.parameters.len() >= FACE_POINTS {
+        if !normal.iter().all(|coordinate| coordinate.is_finite()) || self.is_full() {
             return None;
         }
         self.parameters.push(parameters);
@@ -153,7 +159,7 @@ impl<'body> FaceMesh<'body> {
         let local = self.parameters.len();
         let before = self.cdt.num_vertices();
         let handle = self.cdt.insert_with_hint(Site { position: self.site(local, parameters), local }, near).ok()?;
-        if self.cdt.num_vertices() == before || self.parameters.len() >= FACE_POINTS {
+        if self.cdt.num_vertices() == before || self.is_full() {
             return None;
         }
         self.parameters.push(parameters);
@@ -201,16 +207,18 @@ impl<'body> FaceMesh<'body> {
     }
 }
 
-/// The face's triangles added to the mesh, or None where this mesher does not cover the face.
+/// The face's triangles added to the mesh, or None where this mesher does not cover the face. `asked`: how many points
+/// the face is found to need, as far as it came.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &HashMap<Edge, EdgeSamples>, limits: &Limits, repeats: &mut Repeats, points: &mut Vec<Point>, mesh: &mut MeshArrays) -> Option<()> {
+pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &HashMap<Edge, EdgeSamples>, limits: &Limits, repeats: &mut Repeats, points: &mut Vec<Point>, mesh: &mut MeshArrays, asked: &mut usize) -> Option<()> {
     let shape = &needs.chart;
     if shape.is_whole_sphere() {
-        return mesh_whole_sphere(face, face_id, needs, samples, limits, points, mesh);
+        return mesh_whole_sphere(face, face_id, needs, samples, limits, points, mesh, asked);
     }
     let sense = sense(face, shape)?;
     let loops = loops::points_around(face, samples)?;
     let around: Vec<u32> = loops.iter().flatten().map(|&(global, _)| global).collect();
+    *asked = around.len();
     let form = face_form(shape, limits.chord, &loops, &around, points);
     if let Some((known, place)) = form.as_ref().and_then(|(form, place)| Some((repeats.find_face(form)?, place))) {
         let (globals, normals, triangles) = known.put_at(place, &around, points);
@@ -245,7 +253,7 @@ pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &
     }
     let mut face_mesh = FaceMesh::new(*shape, scales);
     constrain_boundary(&mut face_mesh, shape, limits, &boundary, points)?;
-    let triangles = finish(&mut face_mesh, steps, low, high, limits, points)?;
+    let triangles = finish(&mut face_mesh, steps, low, high, limits, points, asked)?;
     write_out(&face_mesh.globals, &face_mesh.normals, &triangles, sense, face_id, mesh);
     if let Some((form, place)) = form {
         repeats.keep_face(form, &place, &around, &face_mesh, triangles, points);
@@ -255,9 +263,9 @@ pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &
 
 /// The face meshed from its boundary on: seeded, triangulated and refined. Gives its triangles inside
 /// its loops by their corners' local indices, going round as the parameters do.
-fn finish(face_mesh: &mut FaceMesh, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], limits: &Limits, points: &mut Vec<Point>) -> Option<Vec<[usize; 3]>> {
+fn finish(face_mesh: &mut FaceMesh, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], limits: &Limits, points: &mut Vec<Point>, asked: &mut usize) -> Option<Vec<[usize; 3]>> {
     let shape = face_mesh.chart;
-    seed(face_mesh, &shape, steps, low, high, limits, points)?;
+    seed(face_mesh, &shape, steps, low, high, limits, points, asked)?;
     face_mesh.triangulate()?;
     refine(face_mesh, &shape, limits, points)?;
     let mut inside = inside_triangles(&face_mesh.cdt);
@@ -270,7 +278,8 @@ fn finish(face_mesh: &mut FaceMesh, steps: [Option<f64>; 2], low: [f64; 2], high
 /// A whole sphere, its one face bounded only by its seam from pole to pole: two halves, each seen
 /// from the middle of the other, split along the great circle through the seam, the seam's samples
 /// on one half of it and points as far apart on the other.
-fn mesh_whole_sphere(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &HashMap<Edge, EdgeSamples>, limits: &Limits, points: &mut Vec<Point>, mesh: &mut MeshArrays) -> Option<()> {
+#[allow(clippy::too_many_arguments)]
+fn mesh_whole_sphere(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &HashMap<Edge, EdgeSamples>, limits: &Limits, points: &mut Vec<Point>, mesh: &mut MeshArrays, asked: &mut usize) -> Option<()> {
     let Chart::Stereographic { frame, radius, .. } = needs.chart else {
         return None;
     };
@@ -315,7 +324,7 @@ fn mesh_whole_sphere(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &Has
         let line: Vec<([f64; 2], u32)> = circle.iter().map(|&global| chart.parameters(points[global as usize]).map(|at| (at, global))).collect::<Option<_>>()?;
         face_mesh.constrain(&line)?;
         let sense = sense(face, &chart)?;
-        let triangles = finish(&mut face_mesh, needs.steps, [-1.0; 2], [1.0; 2], limits, points)?;
+        let triangles = finish(&mut face_mesh, needs.steps, [-1.0; 2], [1.0; 2], limits, points, asked)?;
         write_out(&face_mesh.globals, &face_mesh.normals, &triangles, sense, face_id, mesh);
     }
     Some(())
@@ -357,13 +366,15 @@ fn sample_cut(shape: &Chart, limits: &Limits, start: [f64; 2], end: [f64; 2], de
 
 /// Points inside the face a step apart, so refinement starts near done: where the face bends both
 /// ways, on a grid in its parameters (tori) or in rings round the middle of its chart (spheres).
-fn seed(face_mesh: &mut FaceMesh, shape: &Chart, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], limits: &Limits, points: &mut Vec<Point>) -> Option<()> {
+#[allow(clippy::too_many_arguments)]
+fn seed(face_mesh: &mut FaceMesh, shape: &Chart, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], limits: &Limits, points: &mut Vec<Point>, asked: &mut usize) -> Option<()> {
     let [Some(step_u), Some(step_v)] = steps else {
         return Some(());
     };
     let outline = Outline::new(std::mem::take(&mut face_mesh.segments));
     let reach = [low, high, [low[0], high[1]], [high[0], low[1]]].iter().map(|corner| corner[0].hypot(corner[1])).fold(0.0, f64::max);
     if let Some(seeds) = shape.sphere_seeds(step_u, reach) {
+        *asked += seeds.len();
         if seeds.len() > FACE_POINTS {
             return None;
         }
@@ -377,6 +388,7 @@ fn seed(face_mesh: &mut FaceMesh, shape: &Chart, steps: [Option<f64>; 2], low: [
     }
     let columns = shape.seed_lines(0, step_u, low, high, limits);
     let rows = shape.seed_lines(1, step_v, low, high, limits);
+    *asked += columns.len() * rows.len();
     if columns.len() * rows.len() > FACE_POINTS {
         return None;
     }

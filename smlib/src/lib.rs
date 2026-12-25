@@ -564,10 +564,11 @@ impl Brep {
     /// The body's mesh. A body whose faces are all planes, cones, cylinders, spheres or tori is meshed
     /// by this crate's own mesher (mesher.rs), closed along every edge, in closed form on the exact
     /// surfaces; any other body, one that mesher does not cover, or triangles bounded in length or
-    /// shape, by SMLib's tessellator.
+    /// shape, by SMLib's tessellator. An error where a face that is left to SMLib needs more than 300,000
+    /// points, for which its tessellator would take many gigabytes.
     pub fn tessellate(&self, quality: &Tessellation) -> Result<Mesh> {
-        match self.tessellate_by_mesher(quality) {
-            Some(mesh) => Ok(mesh),
+        match mesher::tessellate(self, quality, None)? {
+            Some(arrays) => Ok(Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 }),
             None => self.tessellate_by_kernel(quality),
         }
     }
@@ -582,7 +583,7 @@ impl Brep {
         if chords.len() != face_count {
             return Err(Error::new(format!("{} chords for {face_count} faces", chords.len())));
         }
-        match mesher::tessellate(self, quality, Some(chords)) {
+        match mesher::tessellate(self, quality, Some(chords))? {
             Some(arrays) => Ok(Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 }),
             None => self.tessellate(quality),
         }
@@ -590,7 +591,7 @@ impl Brep {
 
     /// The body's mesh from this crate's own mesher alone: None for a body it does not cover.
     pub fn tessellate_by_mesher(&self, quality: &Tessellation) -> Option<Mesh> {
-        mesher::tessellate(self, quality, None).map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
+        mesher::tessellate(self, quality, None).ok().flatten().map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
     }
 
     /// The body's mesh from SMLib's tessellator, whatever its faces.

@@ -497,3 +497,35 @@ fn tells_arcs_of_one_circle_apart() {
         assert_faithful("a post through a slab", &body, chord, angle_deg, relative);
     }
 }
+
+/// The points round a flat face do not count against what it may be given inside: 256 holes, each asked for so
+/// finely that it has 1,024 points, 262,144 together.
+#[test]
+fn meshes_a_flat_face_with_many_points_around() {
+    let (radius, height) = (1.0, 5.0);
+    let mut body = create_box([0.0, 0.0, 0.0], 60.0, 60.0, height).unwrap();
+    for hole in 0..256 {
+        let [x, y] = [hole % 16, hole / 16].map(|place| 1.875 + 3.75 * f64::from(place));
+        body = boolean_difference(body, create_cylinder([x, y, -1.0], radius, height + 2.0).unwrap()).unwrap();
+    }
+    let mesh = body.tessellate_by_mesher(&quality(0.01, 0.4)).unwrap();
+    // the two rims of each hole, and the corners of the box
+    assert_eq!(mesh.points().len() / 3, 2 * 262_144 + 8);
+    let points = mesh.points().as_chunks::<3>().0;
+    let mut volume = 0.0;
+    for corners in mesh.stream().as_chunks::<4>().0 {
+        let [a, b, c] = [1, 2, 3].map(|corner| points[corners[corner] as usize].map(f64::from));
+        volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0;
+    }
+    let by_hand = (3600.0 - 256.0 * std::f64::consts::PI * radius * radius) * height;
+    assert!((volume - by_hand).abs() < 1e-5 * by_hand, "{volume} against {by_hand}");
+}
+
+/// A ring 2.4 m across to 0.005 mm would need 480,000 points: SMLib's tessellator takes more than 5 GB for it.
+#[test]
+fn refuses_a_face_with_too_many_points() {
+    let ring = create_torus([0.0; 3], 1000.0, 200.0).unwrap();
+    let refused = ring.tessellate(&quality(0.005, 2.0)).err().expect("an error");
+    assert!(refused.to_string().contains("points"), "{refused}");
+    assert!(ring.tessellate(&quality(0.02, 2.0)).is_ok());
+}

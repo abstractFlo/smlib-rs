@@ -14,12 +14,16 @@ mod loops;
 mod outline;
 mod repeats;
 
-use crate::{Brep, Edge, Face, Point, Tessellation, Vertex};
+use crate::{Brep, Edge, Error, Face, Point, Result, Tessellation, Vertex};
 use chart::Chart;
 use repeats::Repeats;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::hash::BuildHasherDefault;
+
+/// A face that needs more points than this is not left to SMLib's tessellator, which takes 13 KB of memory and
+/// more for each of them.
+const MOST_POINTS_FOR_SMLIB: usize = 300_000;
 
 /// A tessellation as the shim's CsMesh holds one.
 pub(crate) struct MeshArrays {
@@ -78,8 +82,19 @@ fn trace<T>(why: &str) -> Option<T> {
 }
 
 /// The mesh of the body, or None where this mesher does not cover it. `chords`: how far the mesh of each
-/// face may stray from it, where that is not the same for all; no less than the quality's.
-pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>) -> Option<MeshArrays> {
+/// face may stray from it, where that is not the same for all; no less than the quality's. An error where SMLib
+/// would not cover it either, for want of memory.
+pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>) -> Result<Option<MeshArrays>> {
+    let mut asked = 0;
+    let mesh = mesh_faces(body, quality, chords, &mut asked);
+    if mesh.is_none() && asked > MOST_POINTS_FOR_SMLIB {
+        return Err(Error::new(format!("a face needs {asked} points to be meshed as finely as this")));
+    }
+    Ok(mesh)
+}
+
+/// `asked`: how many points the last face that was looked at needs.
+fn mesh_faces(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, asked: &mut usize) -> Option<MeshArrays> {
     // triangles of a bounded length or shape (textures) stay SMLib's, whose they have been
     if !(quality.chord > 0.0 && quality.curve_angle_deg > 0.0 && quality.surface_angle_deg > 0.0) || quality.max_aspect != 0.0 || quality.max_edge != 0.0 {
         return None;
@@ -106,7 +121,8 @@ pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f
     let mut mesh = MeshArrays { points: Vec::new(), normals: Vec::new(), stream: Vec::new(), face_ids: Vec::new(), repeated_faces: 0 };
     for (face_id, face) in faces.iter().enumerate() {
         let face_needs = &needs[face];
-        faces::mesh_face(face, face_id as i32, face_needs, &samples, &face_needs.limits, &mut repeats, &mut points, &mut mesh).or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
+        *asked = 0;
+        faces::mesh_face(face, face_id as i32, face_needs, &samples, &face_needs.limits, &mut repeats, &mut points, &mut mesh, asked).or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
     }
     mesh.repeated_faces = repeats.taken_over;
     // free-form faces run out to such tips; a body of planes and rounds can have a great many triangles

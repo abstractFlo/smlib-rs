@@ -230,6 +230,11 @@ NVIDIA's its SMLib is based on.
   oblique prism rounded at r 2 on its 8 upper edges: G1 3.43° → 0.006° (10 → 19 ms), G2 14.4° → 0.10°
   (15 → 21 ms), G3 19.5° → 0.10° (32 → 79 ms); a box 40 × 30 × 20 rounded at r 3 on every edge
   G1 12.2 → 14 ms, G2 17.3 → 19.5 ms, G3 21.5 → 24 ms.
+- `Brep::tessellate` meshes a face with a great many points around it, such as a plate with thousands
+  of round holes: only what is added inside a face counts against the most it may take. Such a face went
+  to SMLib's tessellator, which took more than 6 GB for 3,600 holes. A face that this crate's mesher
+  leaves to SMLib and that needs more than 300,000 points is an error now, as SMLib takes 13 KB of
+  memory and more for each.
 
 ## [0.1.19] - 2026-12-07
 
