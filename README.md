@@ -41,6 +41,11 @@ Releases and what changed in each: [CHANGELOG.md](CHANGELOG.md), [Releases](http
 Building needs a C++17 compiler; the kernel compiles in about a minute. Targets built in CI:
 Linux (x86_64, aarch64), macOS, Windows (MSVC), iOS and `wasm32-unknown-emscripten`.
 
+Cargo compiles the kernel again for each profile and each checkout. With `SMLIB_SYS_STORE` set to the
+full path of a folder, the finished library is kept there and linked from then on, until its sources, the
+compiler or its flags change. Not noticed is a system header or SDK replaced under the same compiler: delete
+the folder then, as one can at any time. `scripts/check-store.sh` shows when it compiles.
+
 ## Threads
 
 SMLib runs in several threads at once in this repository's version, with rules the types keep:

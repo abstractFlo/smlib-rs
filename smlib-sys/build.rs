@@ -6,7 +6,14 @@
 //! Dependent build scripts get `DEP_SMLIB_SOURCE` (the `source/` folder) and `DEP_SMLIB_DEFINES`
 //! (the defines below that change what the headers declare), to compile C++ of their own the same
 //! way.
+//!
+//! With `SMLIB_SYS_STORE` set to a folder, the finished library is kept there and linked again
+//! wherever nothing of it has changed (`build/library_store.rs`).
 
+#[path = "build/library_store.rs"]
+mod library_store;
+
+use library_store::{hash_inputs, LibraryStore};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,49 +54,109 @@ impl Target {
     }
 }
 
+/// Where the C++ lies.
+struct Sources {
+    smlib: PathBuf,
+    sm_api: PathBuf,
+    shim: PathBuf,
+}
+
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let source = smlib_source(&manifest);
-    let shim = manifest.join("shim");
+    let sources = Sources { smlib: source.join("SMLib"), sm_api: source.join("SM_API"), shim: manifest.join("shim") };
     let target = Target::from_cargo();
     let defines = target.shared_defines();
 
-    let smlib_include = source.join("SMLib/inc");
-    let sm_api_include = source.join("SM_API/inc");
+    match LibraryStore::from_environment() {
+        Some(store) => {
+            let scripts = [manifest.join("build.rs"), manifest.join("build")];
+            let inputs = [&sources.smlib, &sources.sm_api, &sources.shim].into_iter().cloned().chain(scripts).collect();
+            link_from_store(&store, inputs, &target, || build_library(&sources, &target, &defines));
+        }
+        None => build_library(&sources, &target, &defines),
+    }
+    if target.is("emscripten") {
+        // Emscripten's own libc++ and libc++abi, built for WebAssembly exceptions as SMLib is
+        println!("cargo:rustc-link-arg=-fwasm-exceptions");
+        println!("cargo:rustc-link-lib=c++");
+        println!("cargo:rustc-link-lib=c++abi");
+    }
 
-    let mut smlib = base_build(&target, &defines);
+    println!("cargo:source={}", source.display());
+    println!("cargo:defines={}", defines.join(";"));
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build");
+    for folder in [&sources.shim, &sources.smlib, &sources.sm_api] {
+        println!("cargo:rerun-if-changed={}", folder.display());
+    }
+}
+
+/// Links the library that the store keeps for these inputs, or builds it and has it kept.
+fn link_from_store(store: &LibraryStore, inputs: Vec<PathBuf>, target: &Target, build: impl Fn()) {
+    let output = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let file = if target.msvc { "smlib.lib" } else { "libsmlib.a" };
+    let library = output.join(file);
+    // the folders that differ between the three parts of the library, and the one define, stand in
+    // this script, which is an input itself
+    let compiler = base_build(target, &target.shared_defines()).get_compiler();
+    let triple = env::var("TARGET").expect("cargo sets TARGET");
+    let hash = hash_inputs(&compiler, &inputs);
+    let name = format!("{triple}-{hash}-{file}");
+
+    if store.fetch(&name, &library) {
+        println!("cargo:rustc-link-lib=static=smlib");
+        println!("cargo:rustc-link-search=native={}", output.display());
+        link_cpp_library(target, &output);
+        return;
+    }
+    build();
+    // whoever saved a source meanwhile has a library of neither state
+    if hash_inputs(&compiler, &inputs) != hash {
+        return;
+    }
+    if let Err(error) = store.keep(&name, &library) {
+        println!("cargo:warning=SMLib is built, but could not be kept for the next build: {error}");
+    }
+}
+
+/// Links the C++ standard library of the target. Its name is cc's to know, which says it only along
+/// with something that it compiles: here a file with nothing in it.
+fn link_cpp_library(target: &Target, output: &Path) {
+    if target.is("emscripten") {
+        return;
+    }
+    let empty = output.join("cpp_library.cpp");
+    fs::write(&empty, "").unwrap_or_else(|error| panic!("cannot write {}: {error}", empty.display()));
+    cc::Build::new().cpp(true).cargo_warnings(false).file(empty).compile("smlib_cpp_library");
+}
+
+fn build_library(sources: &Sources, target: &Target, defines: &[&str]) {
+    let smlib_include = sources.smlib.join("inc");
+    let sm_api_include = sources.sm_api.join("inc");
+
+    let mut smlib = base_build(target, defines);
     smlib.include(&smlib_include);
     if target.msvc {
         // usd-brep's premake5.lua sets this for SMLib on Windows only
         smlib.define("NL_DEBUG_CODE", None);
     }
-    let mut objects = compile_sources(&mut smlib, &source.join("SMLib/src"));
+    let mut objects = compile_sources(&mut smlib, &sources.smlib.join("src"));
 
-    let mut sm_api = base_build(&target, &defines);
+    let mut sm_api = base_build(target, defines);
     sm_api.include(&sm_api_include).include(&smlib_include);
-    objects.extend(compile_sources(&mut sm_api, &source.join("SM_API/src")));
+    objects.extend(compile_sources(&mut sm_api, &sources.sm_api.join("src")));
 
-    let mut interface = base_build(&target, &defines);
-    interface.include(&shim).include(&sm_api_include).include(&smlib_include);
-    objects.extend(interface.file(shim.join("shim.cpp")).compile_intermediates());
+    let mut interface = base_build(target, defines);
+    interface.include(&sources.shim).include(&sm_api_include).include(&smlib_include);
+    objects.extend(interface.file(sources.shim.join("shim.cpp")).compile_intermediates());
 
     let mut library = cc::Build::new();
     library.cpp(true).objects(objects);
     if target.is("emscripten") {
-        // Emscripten's own libc++ and libc++abi, built for WebAssembly exceptions as SMLib is
         library.cpp_link_stdlib(None);
-        println!("cargo:rustc-link-arg=-fwasm-exceptions");
-        println!("cargo:rustc-link-lib=c++");
-        println!("cargo:rustc-link-lib=c++abi");
     }
     library.compile("smlib");
-
-    println!("cargo:source={}", source.display());
-    println!("cargo:defines={}", defines.join(";"));
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed={}", shim.display());
-    println!("cargo:rerun-if-changed={}", source.join("SMLib").display());
-    println!("cargo:rerun-if-changed={}", source.join("SM_API").display());
 }
 
 /// The SMLib sources: `source/` inside the crate in a published package, the repository's own

@@ -64,6 +64,10 @@ NVIDIA's its SMLib is based on.
   starts the setback along each edge from the vertex, a larger and smoother corner. It must reach
   past where the rounds' rails would cross (more than the radius at a right angle) and leave some
   of each edge between the setbacks of its two ends; else it fails and the body is unchanged.
+- `SMLIB_SYS_STORE` names a folder in which `smlib-sys` keeps the finished library, so that SMLib is
+  compiled once for all profiles and checkouts and then only linked. The library is named by a hash
+  of the sources, the C interface, the build script, the compiler, its version and flags, so a change
+  in any of them compiles anew. Without the variable the crate builds as before.
 
 ### Changed
 
