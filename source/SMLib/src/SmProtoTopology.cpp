@@ -2750,8 +2750,8 @@ void SmProtoEdge::GetOverlappingPEGroup
   ULONG lLastIterPECnt = 0 ; 
   ULONG lThisIterPECnt = 0 ; 
 
-  // start with this PE's overlapping PEs
-  rOverlappingGroup.Append(((SmProtoEdge *)this)->GetOverlappingPEs()) ;
+  // start with this PE's overlapping PEs: a merged PE can list one twice
+  rOverlappingGroup.AppendUnique(m_sOverlappingPEs) ;
 
   // chase Overlapping PE associations until the whole group is found
   while(lThisIterPECnt < rOverlappingGroup.GetSize())

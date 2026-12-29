@@ -161,6 +161,8 @@ NVIDIA's its SMLib is based on.
 - `Brep::shell` and other operations no longer end with `SM_ERR_NULL_POINTER` where two surfaces are to meet from a point
   that lies on a curve found before. Whether they did could hang on the last digit of a coordinate, so that a body was
   hollowed on one system and refused on another.
+- A boolean, and with it `Brep::shell`, no longer deletes one of several overlapping edges twice, which could crash the
+  process.
 - Safe calls no longer read freed or foreign memory. `chamfer_two_distances`, `fillet_edges_per_edge`
   and `create_canonical_curve` answer lists of different lengths with an error; every operation of
   a `Brep` that takes a `FaceHandle` or `EdgeHandle` refuses one that is not (or no longer) the

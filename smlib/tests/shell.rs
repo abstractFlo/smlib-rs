@@ -108,25 +108,43 @@ fn round_of_rim(hole: f64, round: f64, distance: f64) -> f64 {
 }
 
 /// The plate of tests/shell/README.md without its disc, or the room in it: each face moved inwards by the wall, but for
-/// the open one below.
+/// the open one below. A wall thicker than the round of 0.8 leaves a sharp rim.
 fn plate_moved_in(wall: f64) -> f64 {
     let (holes, notch) = ([1.9 + wall, 2.5 + wall], 1.9 + wall);
     let area = (60.0 - 2.0 * wall) * (40.0 - 2.0 * wall)
         - holes.map(|radius| PI * radius * radius).iter().sum::<f64>()
         - disc_below(notch, 1.0 - wall);
-    area * (5.0 - wall) - round_of_rim(notch, 0.8 - wall, 1.0 - wall) + PI * (2.5 - wall).powi(2) * 3.0
+    let round = (0.8 - wall).max(0.0);
+    area * (5.0 - wall) - round_of_rim(notch, round, 1.0 - wall) + PI * (2.5 - wall).powi(2) * 3.0
+}
+
+fn hollow_plate(wall: f64) -> smlib::Result<Brep> {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shell/plate-with-a-post-and-a-notch.smb");
+    let plate = Brep::read_from_file(file, false).unwrap();
+    plate.shell(-wall, true, true, true, &faces_at(&plate, 0.0))
+}
+
+fn assert_plate_hollowed(hollowed: &Brep, wall: f64) {
+    assert!(hollowed.is_manifold_solid(), "{wall}");
+    let disc = PI * (2.5 * 2.5 * 2.0 - (2.5 - wall).powi(2) * (2.0 - 2.0 * wall));
+    let expected = plate_moved_in(0.0) - plate_moved_in(wall) + disc;
+    assert_close(hollowed.volume(1e-9).unwrap(), expected, &format!("a wall of {wall}"));
 }
 
 #[test]
 fn a_plate_whose_walls_meet_on_a_curve_found_before() {
     thread::start();
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shell/plate-with-a-post-and-a-notch.smb");
     for wall in [0.44, 0.45, 0.46] {
-        let plate = Brep::read_from_file(file, false).unwrap();
-        let hollowed = plate.shell(-wall, true, true, true, &faces_at(&plate, 0.0)).unwrap();
-        assert!(hollowed.is_manifold_solid(), "{wall}");
-        let disc = PI * (2.5 * 2.5 * 2.0 - (2.5 - wall).powi(2) * (2.0 - 2.0 * wall));
-        let expected = plate_moved_in(0.0) - plate_moved_in(wall) + disc;
-        assert_close(hollowed.volume(1e-9).unwrap(), expected, &format!("a wall of {wall}"));
+        assert_plate_hollowed(&hollow_plate(wall).unwrap(), wall);
+    }
+}
+
+#[test]
+fn a_plate_with_walls_thicker_than_its_round_is_hollowed_or_refused() {
+    thread::start();
+    for wall in [1.4, 1.41, 1.42, 1.43, 1.44, 1.45, 1.46] {
+        if let Ok(hollowed) = hollow_plate(wall) {
+            assert_plate_hollowed(&hollowed, wall);
+        }
     }
 }
