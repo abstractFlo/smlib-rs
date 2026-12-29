@@ -1033,7 +1033,10 @@ SmStatus SmExtent1d::IntersectPeriodic
   double dThisMin  = m_dMin ;
   double dThisMax  = m_dMax ; SM_ASSERT_BREAK(SM_ARE_SAME(m_dMax, sIvl.PeriodicWrap(m_dMax))) ;
   double dOtherMin = sIvl.PeriodicWrap(crOther.m_dMin) ;
-  double dOtherMax = sIvl.PeriodicWrap(crOther.m_dMax) ;
+  // A full period begins and ends at the same place. Wrapped one by one, rounding can snap one end to the
+  // boundary and leave the other just beside it: all that was left of the period was the tiny piece between them.
+  double dOtherMax = crOther.IsClosed(dPeriod) ? dOtherMin
+                                               : sIvl.PeriodicWrap(crOther.m_dMax) ;
 
   // 3. switch on cases
   if     (dOtherMin < dOtherMax - SM_EFF_ZERO)

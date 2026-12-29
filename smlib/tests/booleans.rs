@@ -314,6 +314,52 @@ fn parts_that_share_a_small_round_corner() {
     thread::bury();
 }
 
+/// All that lies within `reach` of the circle of radius 1 around the axis at `centre`, at height 5 and below, and what is
+/// around that circle above it. Outside the axis alone.
+fn tube_around_edge(centre: [f64; 2], reach: f64) -> Brep {
+    let at = |aside: f64, deep: f64| [centre[0] + 1.0 - aside, centre[1], 5.0 - deep];
+    let past = 0.4;
+    let depth_at = |aside: f64| (reach * reach - aside * aside).sqrt();
+    let angles = [depth_at(1.0).atan2(1.0), depth_at(past).atan2(-past)];
+    let (middle, half) = ((angles[0] + angles[1]) / 2.0, (angles[1] - angles[0]) / 2.0);
+    let ends = [at(1.0, depth_at(1.0)), at(-past, depth_at(past))];
+    let corner = at(reach * middle.cos() / half.cos(), reach * middle.sin() / half.cos());
+    let arc = create_canonical_curve(&[ends[0], corner, ends[1]], &[0.0, 1.0], &[3, 3], Some(&[1.0, half.cos(), 1.0]), 2);
+    let mut outline = vec![arc.unwrap()];
+    let corners = [ends[1], at(-past, -past), at(1.0, -past), ends[0]];
+    outline.extend(corners.windows(2).map(|ends| create_line_segment(ends[0], ends[1]).unwrap()));
+    rotational_sweep(&outline, [centre[0], centre[1], 0.0], [0.0, 0.0, 1.0], 360.0, true).unwrap()
+}
+
+/// A post and a tube around its edge, both whole turns about one axis, that begin 1e-12 degrees apart. What they share of a
+/// turn was taken for the tiny piece between the two beginnings: their edge became a point, and the cut left the post as it
+/// was or took all of it, without an error.
+#[test]
+fn whole_turns_that_begin_a_rounding_apart() {
+    thread::start();
+    let reach = 1.6_f64;
+    let slope = (reach * reach - 1.0).sqrt();
+    // the post less what is within reach of its edge, in rings around the axis
+    let rings = 1.15 - (slope + reach * reach * (1.0 / reach).asin()) / 2.0 + (reach.powi(3) - slope.powi(3)) / 3.0;
+    let expected = std::f64::consts::TAU * rings;
+    for centre in [[0.0, 0.0], [39.3, 1.4], [39.3, -1.4]] {
+        let turned = |mut body: Brep, angle: f64| {
+            body.rotate([centre[0], centre[1], 0.0], [0.0, 0.0, 1.0], angle).unwrap();
+            body
+        };
+        for angle in [30.0, 37.0, 90.0, 123.0, 200.0, 270.0] {
+            for step in -20..=20 {
+                let further = 1e-13 * f64::from(step);
+                let post = turned(create_cylinder([centre[0], centre[1], 2.7], 1.0, 2.3).unwrap(), angle);
+                let tube = turned(tube_around_edge(centre, reach), angle + further);
+                let got = volume(&boolean_difference(post, tube).unwrap());
+                assert!((got - expected).abs() < 1e-5, "{centre:?}, turned by {angle} and {further:e}: {got}, not {expected}");
+            }
+        }
+    }
+    thread::bury();
+}
+
 /// A comb of so many teeth, 2 mm high and with 1 mm of spine, from its lower left corner.
 fn comb([x, y, z]: Point, teeth: usize) -> Brep {
     let mut points = vec![[x, y, z], [x + 0.8 * teeth as f64, y, z]];
