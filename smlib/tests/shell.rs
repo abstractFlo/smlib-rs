@@ -140,6 +140,14 @@ fn a_plate_whose_walls_meet_on_a_curve_found_before() {
 }
 
 #[test]
+fn a_plate_whose_moved_edge_ends_on_the_seam_of_a_round_wall() {
+    thread::start();
+    for wall in [0.25, 0.3, 0.38, 0.55, 0.6, 0.67, 0.78] {
+        assert_plate_hollowed(&hollow_plate(wall).unwrap(), wall);
+    }
+}
+
+#[test]
 fn a_plate_with_walls_thicker_than_its_round_is_hollowed_or_refused() {
     thread::start();
     for wall in [1.4, 1.41, 1.42, 1.43, 1.44, 1.45, 1.46] {

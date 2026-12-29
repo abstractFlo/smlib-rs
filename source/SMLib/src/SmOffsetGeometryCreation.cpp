@@ -1378,6 +1378,45 @@ SmBoolean bDebugMe2 = FALSE;
 } // end SmOffsetGeometryCreation::TrimExtendedEdge
 
 /*******************************************************************//**
+PURPOSE: Static helper: drop a stretch of a curve onto a surface it lies on.
+
+NOTES: out is NULL when the stretch leaves the surface. A stretch along a seam
+   drops to both sides of it: the UV curve nearer to the given UV point is kept.
+***********************************************************************/
+static SmStatus sm_DropStretchOfCurve
+  (const SmContext  & crContext,     // in : context for new object construction
+   const SmSurface  * pSurface,      // in : surface the stretch lies on
+   const SmExtent2d & crDomain,      // in : domain of pSurface
+   const SmCurve    & cr3DCurve,     // in : curve, which may leave the surface outside the stretch
+   const SmExtent1d & crStretch,     // in : interval of cr3DCurve to drop
+   double             dTol,          // in : max allowed distance from the surface
+   const SmPoint3d  & crNearUV,      // in : UV point near the wanted curve
+   SmBSplineCurve  *& rpUVCurve)     // out: UV curve over the stretch, or NULL
+{
+  rpUVCurve = NULL;
+  double dDropDist = 0.0, dDeviation = 0.0;
+  SmTArray<SmBSplineCurve*> sUVCurves;
+  SmObjsDelete<SmBSplineCurve*> sCleanUVS(&sUVCurves);
+  SER(pSurface->DropCurve(crContext,crDomain,cr3DCurve,crStretch,dTol,dDropDist,dDeviation,sUVCurves));
+  double dNearest = SM_BIG_DOUBLE;
+  ULONG  lNearest = 0;
+  for (ULONG ii=0; ii<sUVCurves.GetSize(); ii++)
+    {
+      SmPoint3d sMid;
+      SER(sUVCurves[ii]->EvaluatePoint(crStretch.Evaluate(0.5),sMid));
+      double dDist = sMid.DistanceBetween(crNearUV);
+      if (dDist < dNearest) { dNearest = dDist; lNearest = ii; }
+    }
+  if (dNearest < SM_BIG_DOUBLE)
+    {
+      rpUVCurve = sUVCurves[lNearest];
+      sUVCurves[lNearest] = NULL;
+    }
+  return SM_SUCCESS;
+
+} // end sm_DropStretchOfCurve
+
+/*******************************************************************//**
 PURPOSE:  Extend or Trim Lamina or Tangent Edges
 
 NOTES: 
@@ -1683,6 +1722,22 @@ SmBoolean bDebugMe4 = FALSE;
                        sTrimIvl,              // out: TrimInterval for the 3DCurve 
                        eMarkType));           // in : uses without increment eMarkType value                         
                                          
+  // Past its ends the extended curve can leave the other surface, and the piece dropped there can miss
+  // the stretch between the trim points, which lies on both surfaces: then that stretch is dropped alone.
+  if (bGoodEdgeCurve && pOtherExtSurf)
+    {
+      SmBSplineCurve *& rpDroppedCurve = bUseRadUV ? pUVCurveExtended : pOtherUVCurve;
+      if (!sTrimIvl.IsContainedBy(rpDroppedCurve->GetNaturalInterval(),SM_EFF_ZERO_SQRT))
+        {
+          SmBSplineCurve * pStretch = NULL;
+          SER(sm_DropStretchOfCurve(crContext,pOtherExtSurf,sOtherExtDomain,*pLiftedCurve,sTrimIvl,
+                                    pOffsetEdgeuse->GetEdge()->GetTolerance()/3.0,sOtherMid,pStretch));
+          NER(pStretch);
+          sCleanOtherUV.ReplaceObj(pStretch);
+          rpDroppedCurve = pStretch;
+        }
+    }
+
   // when TrimExtendedEdge() call worked
   if (bGoodEdgeCurve) 
     {
