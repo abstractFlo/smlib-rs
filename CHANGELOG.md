@@ -158,6 +158,10 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- `boolean_difference` and the other booleans keep the wall of a whole circle whole where it becomes one face with the wall
+  of an arc on the same circle. The arc's surface could be taken for both though it left a gap, or be widened over a
+  narrow one until it lay over itself. A cut made with the body afterwards then gave an empty one without an error, on
+  some runs and not on others.
 - `Brep::shell` and other operations no longer end with `SM_ERR_NULL_POINTER` where two surfaces are to meet from a point
   that lies on a curve found before. Whether they did could hang on the last digit of a coordinate, so that a body was
   hollowed on one system and refused on another.

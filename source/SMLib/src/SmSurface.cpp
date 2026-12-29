@@ -7894,6 +7894,107 @@ static SmBoolean sm_CrossedSeamOrPole( SmSurface *pSurf,
 
 /*******************************************************************//**
 PURPOSE: Static helper for CoverCoincidentSurface():
+  Check whether a step goes the long way round on this surface, over the gap
+  that it leaves in a full turn.
+NOTES:
+  smlib-rs: a surface that is swept from an arc is not closed, yet can be
+  extended by more than a full turn. sm_CrossedSeamOrPole() measures a jump
+  against all of that, so a jump over the gap looks small. Here the way between
+  the two points is measured on both surfaces instead.
+***********************************************************************/
+static SmBoolean sm_WentTheLongWay(
+    const SmSurface  *pThisSurf,
+    const SmPoint2d  &crPrevUV,       // in: STEP parameters
+    const SmPoint2d  &crCurrUV,
+    const SmSurface  *pOtherSurf,
+    const SmPoint2d  &crPrevOtherUV,  // in: Nurbs parameters
+    const SmPoint2d  &crCurrOtherUV,
+          double      dTol)
+{
+  // A step that is small against the surface's own domain cannot go round it.
+  const SmExtent2d sOwnDomain = pThisSurf->GetSTEPUVDomain();
+  const SmVector2d sStep( crCurrUV - crPrevUV );
+  if (   smos_Fabs( sStep.x ) <= 0.4 * sOwnDomain.GetUInterval().GetLength()
+      && smos_Fabs( sStep.y ) <= 0.4 * sOwnDomain.GetVInterval().GetLength() )
+    { return FALSE; }
+
+  constexpr ULONG lNumParts = 8;
+  double dThisLength = 0.0, dOtherLength = 0.0;
+  SmPoint3d sPrevThis, sPrevOther;
+  for ( ULONG ii=0; ii<=lNumParts; ii++ )
+    {
+      const double dFrac = (double)ii / lNumParts;
+      SmPoint3d sThis, sOther;
+      if (   pThisSurf->EvaluateSTEPPoint( crPrevUV + dFrac * (crCurrUV - crPrevUV), sThis ) != SM_SUCCESS
+          || pOtherSurf->EvaluatePoint( crPrevOtherUV + dFrac * (crCurrOtherUV - crPrevOtherUV), sOther ) != SM_SUCCESS )
+        { return TRUE; }
+      if ( ii > 0 )
+        {
+          dThisLength  += sThis.DistanceBetween( sPrevThis );
+          dOtherLength += sOther.DistanceBetween( sPrevOther );
+        }
+      sPrevThis  = sThis;
+      sPrevOther = sOther;
+    }
+  return dThisLength > 1.5 * dOtherLength + dTol;
+} // end sm_WentTheLongWay
+
+/*******************************************************************//**
+PURPOSE: Static helper for CoverCoincidentSurface():
+  Take back the margin around a domain where the surface would lie over itself.
+NOTES:
+  smlib-rs: on a surface that is swept from an arc of nearly a full turn the
+  margin can be wider than the gap. A point there then has two places on the
+  surface, and intersections with it lose curves. So no margin takes more than
+  a third of the way from its end of the surface to the other one.
+***********************************************************************/
+static void sm_KeepOffItself(
+    const SmSurface  *pSurf,
+    const SmExtent2d &crCovered,   // in: what has to be covered, STEP parameters
+          SmExtent2d &rExpanded)   // in/out: the same with its margin
+{
+  if ( pSurf->GetType() == SmPlane_TYPE )
+    { return; }
+
+  constexpr double  dMostOfGap = 1.0 / 3.0;
+  constexpr ULONG   lNumTries  = 20;
+  const SmPoint2d   sMid = crCovered.Evaluate( 0.5, 0.5 );
+  SmPoint2d         sEnds[2]    = { crCovered.GetMin(), crCovered.GetMax() };
+  const SmPoint2d   sFurthest[2] = { rExpanded.GetMin(), rExpanded.GetMax() };
+  for ( SmBoolean bIsU : { TRUE, FALSE } )
+    {
+      auto Place = [bIsU]( SmPoint2d &rUV ) -> double & { return bIsU ? rUV.x : rUV.y; };
+      auto Evaluate = [&]( double dPlace, SmPoint3d &rPt )
+        {
+          SmPoint2d sUV( sMid );
+          Place( sUV ) = dPlace;
+          return pSurf->EvaluateSTEPPoint( sUV, rPt ) == SM_SUCCESS;
+        };
+      SmPoint3d sPts[2];
+      if ( !Evaluate( Place( sEnds[0] ), sPts[0] ) || !Evaluate( Place( sEnds[1] ), sPts[1] ) )
+        { continue; }
+      const double dMost = dMostOfGap * sPts[0].DistanceBetween( sPts[1] );
+      for ( ULONG iEnd=0; iEnd<2; iEnd++ )
+        {
+          SmPoint2d sGoal( sFurthest[iEnd] );
+          double    dMargin = Place( sGoal ) - Place( sEnds[iEnd] );
+          SmPoint3d sPt;
+          for ( ULONG ii=0; ii<lNumTries && dMargin != 0.0; ii++, dMargin *= 0.5 )
+            {
+              if ( Evaluate( Place( sEnds[iEnd] ) + dMargin, sPt )
+                   && sPt.DistanceBetween( sPts[iEnd] ) <= dMost )
+                {
+                  Place( sEnds[iEnd] ) += dMargin;
+                  break;
+                }
+            }
+        }
+    }
+  rExpanded = SmExtent2d( sEnds[0], sEnds[1] );
+} // end sm_KeepOffItself
+
+/*******************************************************************//**
+PURPOSE: Static helper for CoverCoincidentSurface():
   Find which side of a seam a drop point should be on.
 
 NOTES:
@@ -8250,6 +8351,7 @@ SmBoolean bDebugMe = FALSE;
     {
       // Get the corner guess.  (Sorry, a bit slick:)
       sGuessUV = sCornerUVs[ ((ii<2) ? ii : 3-ii) ][ ii/2 ];
+      SmPoint2d sPrevUVOther = sOtherDomain.Evaluate( ((ii<2) ? ii : 3-ii), ii/2 );
 
       // Can leave off the corners:
       for ( jj=1; jj+1<lNumBdrySamples; jj++ ) // note: can't say lNumBdrySamples-1
@@ -8291,6 +8393,8 @@ SmBoolean bDebugMe = FALSE;
           // Here we check seams/poles.
           if ( sm_CrossedSeamOrPole( this, sGuessUV, sDropUV, sBigDomain ) )
             { return SM_SUCCESS; }
+          if ( sm_WentTheLongWay( this, sGuessUV, sDropUV, pOther, sPrevUVOther, sUVOther, dTol ) )
+            { return SM_SUCCESS; }
 
           // Check max distance.
           this->EvaluateSTEPPoint( sDropUV, sPt2 );
@@ -8306,6 +8410,7 @@ SmBoolean bDebugMe = FALSE;
 
           // Set next guess point.
           sGuessUV = sDropUV;
+          sPrevUVOther = sUVOther;
 
         } // end for jj, along this boundary
 
@@ -8314,6 +8419,7 @@ SmBoolean bDebugMe = FALSE;
 
   // Since we created the new domain just by dropping points,
   // as opposed to dropping boundary curves, we should expand it a bit.
+  const SmExtent2d sSampledDomain( sNewDomain );
   sNewDomain.ExpandRelative( 0.02 );
 
   // But make sure that we didn't expand it to spill outside of sBigDomain.
@@ -8326,6 +8432,13 @@ SmBoolean bDebugMe = FALSE;
   // with our original domain, and update our domain to it.
   SmExtent2d sOrigDomain = this->GetSTEPUVDomain();
   sOrigDomain.Union( sNewDomain, sUpdateDomain );
+
+  // Nor to lie over itself.
+  SmExtent2d sCoveredDomain;
+  sOrigDomain.Union( sSampledDomain, sCoveredDomain );
+  sm_KeepOffItself( this, sCoveredDomain, sUpdateDomain );
+  const SmExtent2d sExpandedDomain( sNewDomain );
+  sExpandedDomain.Intersect( sUpdateDomain, sNewDomain );
 
   this->AdjustSTEPUVDomain( sUpdateDomain );
 

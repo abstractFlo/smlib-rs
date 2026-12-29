@@ -181,6 +181,99 @@ fn rod_a_hair_beside_the_middle_of_its_hole() {
     thread::bury();
 }
 
+/// The room in a plate around a hole and a pocket beside it, the plate less that room, and its volume.
+struct PocketBesideHole {
+    centre: [f64; 2],
+    /// Of the hole's wall, 2 mm around it.
+    radius: f64,
+    /// Of the pocket's wall, whose lower right corner lies in the circle.
+    low: [f64; 2],
+    high: [f64; 2],
+}
+
+impl PocketBesideHole {
+    /// Where the circle goes into the pocket's wall on its right side, and out of it on its lower one.
+    fn crossings(&self) -> [[f64; 2]; 2] {
+        let across = |offset: f64| (self.radius.powi(2) - offset.powi(2)).sqrt();
+        let [x, y] = [self.high[0] - self.centre[0], self.low[1] - self.centre[1]];
+        [[self.high[0], self.centre[1] + across(x)], [self.centre[0] - across(y), self.low[1]]]
+    }
+
+    fn post(&self, radius: f64, from: f64, to: f64) -> Brep {
+        create_cylinder([self.centre[0], self.centre[1], from], radius, to - from).unwrap()
+    }
+
+    /// The outline of the two walls together, up from there.
+    fn both_walls(&self, from: f64) -> Brep {
+        let [right, lower] = self.crossings();
+        let corners = [right, self.high, [self.low[0], self.high[1]], self.low, lower].map(|[x, y]| [x, y, from]);
+        let mut outline: Vec<Curve> = corners.windows(2).map(|ends| create_line_segment(ends[0], ends[1]).unwrap()).collect();
+        let angle = |[x, y]: [f64; 2]| (y - self.centre[1]).atan2(x - self.centre[0]).to_degrees();
+        let (start, end) = (angle(lower), angle(right));
+        let start = if start > end { start - 360.0 } else { start };
+        outline.push(create_arc([self.centre[0], self.centre[1], from], self.radius, start, end).unwrap());
+        linear_sweep(&outline, [0.0, 0.0, 1.0], 5.0 - from, true).unwrap()
+    }
+
+    /// `is_joined`: whether the room is put together from two parts, or both walls are taken off it.
+    fn hollow(&self, turn: f64, is_joined: bool) -> Brep {
+        let block = |from: Point, to: Point| create_box(from, to[0] - from[0], to[1] - from[1], to[2] - from[2]).unwrap();
+        let turned = |mut body: Brep| {
+            body.rotate([0.0; 3], [0.0, 0.0, 1.0], turn).unwrap();
+            body
+        };
+        let hole = self.post(self.radius - 2.0, -1.0, 6.0);
+        let plate = boolean_difference(block([0.0; 3], [60.0, 40.0, 5.0]), hole).unwrap();
+        let room = |high| turned(block([2.0, 2.0, -2.0], [58.0, 38.0, high]));
+        let less = |room, walls| boolean_difference(room, turned(walls)).unwrap();
+        let room = if is_joined {
+            let lower = less(room(1.5), self.post(self.radius, -4.0, 3.0));
+            boolean_union(less(room(3.0), self.both_walls(-4.0)), lower).unwrap()
+        } else {
+            less(less(room(3.0), self.both_walls(1.5)), self.post(self.radius, -4.0, 2.25))
+        };
+        boolean_difference(turned(plate), room).unwrap()
+    }
+
+    fn volume(&self) -> f64 {
+        let area = |radius: f64| std::f64::consts::PI * radius * radius;
+        // what the circle and the pocket's wall share, by the integral of the circle's left side
+        let under = |height: f64| {
+            let offset = height - self.centre[1];
+            let across = (self.radius.powi(2) - offset.powi(2)).sqrt();
+            let round = offset * across + self.radius.powi(2) * (offset / self.radius).asin();
+            (self.high[0] - self.centre[0]) * height + 0.5 * round
+        };
+        let [right, _] = self.crossings();
+        let shared = under(right[1]) - under(self.low[1]);
+        let circle = area(self.radius);
+        let both = circle + (self.high[0] - self.low[0]) * (self.high[1] - self.low[1]) - shared;
+        (60.0 * 40.0 - area(self.radius - 2.0)) * 5.0 - 1.5 * (2.0 * 56.0 * 36.0 - circle - both)
+    }
+}
+
+/// The upper part of a room leaves out an arc, its lower part all of the same circle. When the two walls there became one
+/// face, the surface of the arc was taken for both. Either it left the gap of the arc (13 degrees in the first body), or
+/// the margin that it got went over the gap (0.8 degrees in the second one), so that it lay over itself. What was cut with
+/// the room afterwards lost a curve there, and all of the body with it, without an error. Which of the two surfaces was
+/// taken changed from run to run, so each is tried from several sides.
+#[test]
+fn wall_of_an_arc_joined_with_that_of_its_circle() {
+    thread::start();
+    let wide_gap = PocketBesideHole { centre: [53.3, 17.2], radius: 4.5, low: [43.3, 16.8], high: [49.3, 25.6] };
+    let narrow_gap = PocketBesideHole { centre: [38.3, 29.2], radius: 5.3, low: [26.4, 32.5], high: [34.2, 37.0] };
+    for case in [wide_gap, narrow_gap] {
+        let expected = case.volume();
+        for step in 0..12 {
+            for is_joined in [false, true] {
+                let got = volume(&case.hollow(31.0 * f64::from(step), is_joined));
+                assert!((got - expected).abs() < 1e-3, "{:?} turned {step} times, {is_joined}: {got}, not {expected}", case.centre);
+            }
+        }
+    }
+    thread::bury();
+}
+
 /// A comb of so many teeth, 2 mm high and with 1 mm of spine, from its lower left corner.
 fn comb([x, y, z]: Point, teeth: usize) -> Brep {
     let mut points = vec![[x, y, z], [x + 0.8 * teeth as f64, y, z]];
