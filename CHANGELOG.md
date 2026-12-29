@@ -162,6 +162,9 @@ NVIDIA's its SMLib is based on.
   of an arc on the same circle. The arc's surface could be taken for both though it left a gap, or be widened over a
   narrow one until it lay over itself. A cut made with the body afterwards then gave an empty one without an error, on
   some runs and not on others.
+- A body put together from parts that share a small round corner can be cut with again. Where their round walls became one
+  face, rounding let its range stick out of its surface by some 1e-12, and such a face took no new edge: a cut with that body
+  took all away, without an error.
 - `Brep::shell` and other operations no longer end with `SM_ERR_NULL_POINTER` where two surfaces are to meet from a point
   that lies on a curve found before. Whether they did could hang on the last digit of a coordinate, so that a body was
   hollowed on one system and refused on another.

@@ -8557,7 +8557,13 @@ SmBoolean bDebugMe = FALSE;
       if (eCoverStat != SM_SUCCESS || !bSuccess)
         { return eCoverStat; }
       sThisSTEPDomain.Union(sOtherSTEPDomain, sMergedSTEPDomain);
-      return pCover->ConvertDomainFromSTEPToNURBS(sMergedSTEPDomain, *pOptMergedDomain);
+      SmExtent2d sConvertedDomain;
+      eCoverStat = pCover->ConvertDomainFromSTEPToNURBS(sMergedSTEPDomain, sConvertedDomain);
+      if (eCoverStat != SM_SUCCESS)
+        { return eCoverStat; }
+      // Mapping there and back rounds. A face whose domain sticks out of its surface by as little
+      // as SM_EFF_ZERO takes no new edge: DropCurve() refuses the domain.
+      return sConvertedDomain.Intersect(pCover->GetNaturalUVDomain(), *pOptMergedDomain);
     };
 
   SmBoolean bTriedSurf0 = FALSE;

@@ -274,6 +274,46 @@ fn wall_of_an_arc_joined_with_that_of_its_circle() {
     thread::bury();
 }
 
+/// The outline of a square of 10 mm in the plate below, from `top` down to under the plate: its upper left corner is a round
+/// one, and `notch` is left out at its right side.
+fn room_with_round_corner(radius: f64, notch: f64, top: f64) -> Brep {
+    let at = |x: f64, y: f64| [50.0 + x, 30.0 + y, top];
+    let mut corners = vec![at(radius, 10.0), at(10.0, 10.0)];
+    if notch > 0.0 {
+        corners.extend([at(10.0, 6.0), at(10.0 - notch, 6.0), at(10.0 - notch, 3.0), at(10.0, 3.0)]);
+    }
+    corners.extend([at(10.0, 0.0), at(0.0, 0.0), at(0.0, 10.0 - radius)]);
+    let mut outline: Vec<Curve> = corners.windows(2).map(|ends| create_line_segment(ends[0], ends[1]).unwrap()).collect();
+    outline.push(create_arc(at(radius, 10.0 - radius), radius, 90.0, 180.0).unwrap());
+    linear_sweep(&outline, [0.0, 0.0, -1.0], top + 0.8, true).unwrap()
+}
+
+/// Three parts of a room share a small round corner. As their round walls became one face, its range on its surface was
+/// worked out anew, and rounding let that stick out of the surface by some 1e-12. A face like that takes no new edge: a cut
+/// with the room lost the curve there, and all of the plate with it, without an error.
+#[test]
+fn parts_that_share_a_small_round_corner() {
+    thread::start();
+    for radius in [0.02, 0.03, 0.05, 0.1] {
+        for step in 0..24 {
+            let turned = |mut body: Brep| {
+                body.rotate([0.0; 3], [0.0, 0.0, 1.0], 17.0 * f64::from(step)).unwrap();
+                body
+            };
+            let part = |notch, top| turned(room_with_round_corner(radius, notch, top));
+            let upper = boolean_union(part(4.0, 4.2), part(2.0, 2.7)).unwrap();
+            let room = boolean_union(upper, part(0.0, 1.2)).unwrap();
+            let plate = turned(create_box([49.0, 29.0, 0.0], 12.0, 12.0, 5.0).unwrap());
+            let got = volume(&boolean_difference(plate, room).unwrap());
+            let level = 100.0 - (1.0 - std::f64::consts::FRAC_PI_4) * radius * radius;
+            // the notches are 3 mm wide, each in the 1.5 mm between two tops
+            let expected = 12.0 * 12.0 * 5.0 - 4.2 * level + 1.5 * 3.0 * (4.0 + 2.0);
+            assert!((got - expected).abs() < 1e-3, "radius {radius}, turned {step} times: {got}, not {expected}");
+        }
+    }
+    thread::bury();
+}
+
 /// A comb of so many teeth, 2 mm high and with 1 mm of spine, from its lower left corner.
 fn comb([x, y, z]: Point, teeth: usize) -> Brep {
     let mut points = vec![[x, y, z], [x + 0.8 * teeth as f64, y, z]];
