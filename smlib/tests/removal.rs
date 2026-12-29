@@ -61,6 +61,33 @@ fn a_round_taken_off_gives_the_sharp_edge_back() {
     assert_eq!(body.faces().len(), 6);
 }
 
+/// Each face with its own number as its tag.
+fn tag_faces(body: &Brep) {
+    for (tag, face) in (0..).zip(body.faces()) {
+        face.set_tag(tag).unwrap();
+    }
+}
+
+#[test]
+fn a_round_is_taken_off_a_body_whose_faces_have_tags() {
+    thread::start();
+    let mut removed = box_with_one_edge(CrossSection::Circular);
+    tag_faces(&removed);
+    let mut deleted = removed.copy().unwrap();
+    let round = curved_faces(&removed);
+    assert_eq!(removed.remove_fillet_faces(&round).unwrap().len(), 1);
+    let round = curved_faces(&deleted);
+    deleted.delete_faces(&round).unwrap();
+    for body in [removed, deleted] {
+        assert!(body.is_manifold_solid());
+        assert!((volume(&body) - 8_000.0).abs() < 1e-3);
+        let mut tags: Vec<_> = body.faces().iter().map(|face| face.tag().unwrap()).collect();
+        tags.sort_unstable();
+        tags.dedup();
+        assert_eq!(tags.len(), 6);
+    }
+}
+
 #[test]
 fn a_face_that_is_no_round_is_not_taken_off_as_one() {
     thread::start();

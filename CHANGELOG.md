@@ -161,6 +161,8 @@ NVIDIA's its SMLib is based on.
 - `Brep::shell` and other operations no longer end with `SM_ERR_NULL_POINTER` where two surfaces are to meet from a point
   that lies on a curve found before. Whether they did could hang on the last digit of a coordinate, so that a body was
   hollowed on one system and refused on another.
+- `Brep::remove_fillet_faces` and `Brep::delete_faces` take faces off a body whose faces have tags; they failed on every
+  one, as a tag had no context and SMLib's own check then called the body unsound.
 - `Brep::shell` hollows a body whose edge ends on the seam of a round wall, such as a notch with a rounded rim: for some
   wall thicknesses that part of the body stayed solid, though the call succeeded.
 - A boolean, and with it `Brep::shell`, no longer deletes one of several overlapping edges twice, which could crash the

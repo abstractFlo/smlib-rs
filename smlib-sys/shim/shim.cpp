@@ -653,9 +653,16 @@ SmTArray<long> halvesOf(int64_t tag)
 class OriginTag : public SmGenericAttribute
 {
 public:
-    explicit OriginTag(int64_t tag)
-        : SmGenericAttribute(ORIGIN_TAG_ATTRIBUTE, SM_AB_COPY, halvesOf(tag), SmTArray<double>(), SmTArray<char>()), m_tag(tag) {}
-    SmAttribute* MakeCopy(const SmContext& context) const override { return new (context) OriginTag(m_tag); }
+    // SMLib's operator new hands the context on by a flag that the next SmObject made takes, and an SmTArray is one: the
+    // lists are made before, or the tag has no context and SMLib calls every body with one unsound.
+    static OriginTag* make(int64_t tag, const SmContext& context)
+    {
+        const SmTArray<long> halves = halvesOf(tag);
+        const SmTArray<double> noDoubles;
+        const SmTArray<char> noChars;
+        return new (context) OriginTag(tag, halves, noDoubles, noChars);
+    }
+    SmAttribute* MakeCopy(const SmContext& context) const override { return make(m_tag, context); }
     void Merge(SmAObject* kept, SmAObject* removed, SmAObject* merged) override
     {
         SmGenericAttribute::Merge(kept, removed, merged);
@@ -672,6 +679,9 @@ public:
     }
 
 private:
+    OriginTag(int64_t tag, const SmTArray<long>& halves, const SmTArray<double>& doubles, const SmTArray<char>& chars)
+        : SmGenericAttribute(ORIGIN_TAG_ATTRIBUTE, SM_AB_COPY, halves, doubles, chars), m_tag(tag) {}
+
     int64_t m_tag;
 };
 
@@ -693,7 +703,7 @@ int cs_face_set_tag(const CsFace* value, int64_t tag)
     CS_TRY
     SmFace* face = asFace(value);
     if (SmAttribute* old = face->FindAttribute(ORIGIN_TAG_ATTRIBUTE)) face->RemoveAttribute(old);
-    face->AddAttribute(new (*face->GetContext()) OriginTag(tag));
+    face->AddAttribute(OriginTag::make(tag, *face->GetContext()));
     return 0;
     CS_CATCH("SmAObject::AddAttribute")
 }
