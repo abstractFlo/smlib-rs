@@ -7397,8 +7397,9 @@ SmSurfaceIntersector::ReverseCurveDirection()
   //if (m_bDoingExtensionClipping) {
   //    m_bDoingExtensionClipping = FALSE;
   //}
-  SmTsectPnt *pLastPoint = m_vCurvePoints.GetLastNode();
-  NER(pLastPoint);
+  // smlib-rs: TraceCurve() leaves no point where its start lies on a curve that was found before. Then there is nothing
+  // to reverse, which is no error: it ended the whole operation.
+  if (m_vCurvePoints.GetLastNode() == NULL) { return SM_SUCCESS; }
   SmTsectPnt *aData[400];
 
   // store m_vCurvePoints in local array

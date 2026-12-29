@@ -86,3 +86,47 @@ fn a_cylinder_hollowed_open_at_the_top() {
     assert_eq!(cup.edges().len(), 6);
     assert_close(cup.volume(1e-9).unwrap(), PI * (20.0 * 20.0 * 40.0 - 18.0 * 18.0 * 38.0), "volume");
 }
+
+/// Of a disc of the radius, what lies below a line at the distance above its centre.
+fn disc_below(radius: f64, distance: f64) -> f64 {
+    let beyond = radius * radius * (distance / radius).acos() - distance * (radius * radius - distance * distance).sqrt();
+    PI * radius * radius - beyond
+}
+
+/// What a round takes off the rim of a hole, as far as that lies below a line at the distance above the hole's centre.
+fn round_of_rim(hole: f64, round: f64, distance: f64) -> f64 {
+    let steps = 100_000;
+    let width = round / f64::from(steps);
+    let rings = (0..steps).map(|step| {
+        let from_wall = (f64::from(step) + 0.5) * width;
+        let depth = round - (round * round - (round - from_wall).powi(2)).sqrt();
+        let radius = hole + from_wall;
+        let turn = 2.0 * PI - 2.0 * (distance / radius).min(1.0).acos();
+        radius * turn * depth * width
+    });
+    rings.sum()
+}
+
+/// The plate of tests/shell/README.md without its disc, or the room in it: each face moved inwards by the wall, but for
+/// the open one below.
+fn plate_moved_in(wall: f64) -> f64 {
+    let (holes, notch) = ([1.9 + wall, 2.5 + wall], 1.9 + wall);
+    let area = (60.0 - 2.0 * wall) * (40.0 - 2.0 * wall)
+        - holes.map(|radius| PI * radius * radius).iter().sum::<f64>()
+        - disc_below(notch, 1.0 - wall);
+    area * (5.0 - wall) - round_of_rim(notch, 0.8 - wall, 1.0 - wall) + PI * (2.5 - wall).powi(2) * 3.0
+}
+
+#[test]
+fn a_plate_whose_walls_meet_on_a_curve_found_before() {
+    thread::start();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shell/plate-with-a-post-and-a-notch.smb");
+    for wall in [0.44, 0.45, 0.46] {
+        let plate = Brep::read_from_file(file, false).unwrap();
+        let hollowed = plate.shell(-wall, true, true, true, &faces_at(&plate, 0.0)).unwrap();
+        assert!(hollowed.is_manifold_solid(), "{wall}");
+        let disc = PI * (2.5 * 2.5 * 2.0 - (2.5 - wall).powi(2) * (2.0 - 2.0 * wall));
+        let expected = plate_moved_in(0.0) - plate_moved_in(wall) + disc;
+        assert_close(hollowed.volume(1e-9).unwrap(), expected, &format!("a wall of {wall}"));
+    }
+}
