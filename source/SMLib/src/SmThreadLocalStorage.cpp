@@ -50,7 +50,9 @@ static __thread bool s_sBeenThroughNew;
 #elif defined(SM_USE_WIN_THREADS)
 
   #include <windows.h>
+  #include <mutex>
   static DWORD s_iTLSIndex = TLS_FAIL ;
+  static std::once_flag s_oTLSIndexOnce ;   // smlib-rs: threads whose first calls meet take one slot
 
   #ifdef SM_DEBUG_CODE
     static DWORD s_iProcessThreadId = 0 ;
@@ -789,61 +791,19 @@ DWORD dThreadid = GetCurrentThreadId() ;
     }
 #endif // SM_DEBUG_CODE
 
-  // When this is the first call to init the TLS Slot memory for both SM_TLS_PROCESS_ATTACH and SM_TLS_THREAD_ATTACH
-  if(s_iTLSIndex == TLS_FAIL)
+  // The first call of the process takes the TLS slot, once for all threads (smlib-rs): without that,
+  // two threads could each take one, and a thread that wrote the first read the second, found NULL
+  // and crashed. Its SmThreadLocalStorage object each thread gets below, at its first call.
+  std::call_once(s_oTLSIndexOnce, []
     {
-       // allocate the ThreadLocalStorage slot - store its global index value.
-       //   notes: 1.) each call to TlsAlloc() sets up one TLS slot for this and all future threads
-       //          2.) this call should only be made once per application thread
-       s_iTLSIndex = TlsAlloc();
-
+      DWORD iTLSIndex = TlsAlloc() ;
+      if (iTLSIndex == TLS_OUT_OF_INDEXES)
+        { throw TLS_OUT_OF_INDEXES ; }   // exception should occur
 #ifdef SM_DEBUG_CODE
-       s_iProcessThreadId = dThreadid ;
+      s_iProcessThreadId = GetCurrentThreadId() ;
 #endif // SM_DEBUG_CODE
-
-       if (s_iTLSIndex==TLS_OUT_OF_INDEXES)
-         {
-           // exception should occur
-           throw TLS_OUT_OF_INDEXES;
-         }
-
-       // for both SM_TLS_PROCESS_ATTACH and SM_TLS_THREAD_ATTACH
-       // load this thread's slot value with a pointer to a new SmThreadLocalStorage object
-       SmThreadLocalStorage *pTLS = new SmThreadLocalStorage() ;
-
-#ifdef SM_DEBUG_CODE
-       if(bDebugMe)
-         {
-           TCHAR sBuff[SM_TBLOCK_SIZE];
-           smos_sprintf(sBuff,_T("\n  SetupTLS: new SmThreadLocalStorage[0x%p] for thread [%ld(0x%x)]\n"), pTLS, dThreadid, dThreadid) ;
-           smos_WriteBuffer(sBuff);
-         }
-#endif // SM_DEBUG_CODE
-
-       if (pTLS != NULL)
-         {
-           TlsSetValue(s_iTLSIndex, pTLS) ;
-
-#ifdef SM_DEBUG_CODE
-           SmThreadLocalStorage *pTLS_check = (SmThreadLocalStorage*)TlsGetValue(s_iTLSIndex) ;
-           // don't use SM_ASSERT macro in this method - causes infinite loop
-           // SM_ASSERT(pTLS_check == pTLS) ;
-           { SmBoolean bBool = (pTLS_check == pTLS);  
-            if (!bBool) 
-             { smos_AssertErrorMessage(SM_ERR_ASSERT_FAILURE, FILE_NAME, LINE_NUMBER, NULL, NULL, 0, FUNC_NAME); } 
-           }
-#endif // SM_DEBUG_CODE
-
-#ifdef B399
-           GetAllocatedThreadLocalStorages ().Push(pTLS) ;
-#endif // B399
-
-         }
-
-       // all done
-       return(sRtn) ;
-
-    } // end s_iTLSIndex == TLS_FAIL check
+      s_iTLSIndex = iTLSIndex ;
+    }) ;
 
   //   // for all cases except SM_TLS_PROCESS_ATTACH - make sure thread has SmThreadLocalStorage
   //   if(eTLSCallType != SM_TLS_PROCESS_ATTACH)
@@ -855,18 +815,6 @@ DWORD dThreadid = GetCurrentThreadId() ;
   // when needed - bind a new SmThreadLocalStorage object to the thread
   if(pTLS == NULL)
     {
-#ifdef SM_DEBUG_CODE
-      // don't use SM_ASSERT macro in this method - causes infinite loop
-      // SM_ASSERT_MSG(s_iProcessThreadId != dThreadid, _T("SetupTLS: confused - what we think is the process thread id is being passed as a thread id "));
-      { SmBoolean bBool = (s_iProcessThreadId != dThreadid);
-        if (!bBool) 
-          { smos_AssertErrorMessage(SM_ERR_ASSERT_FAILURE, FILE_NAME, LINE_NUMBER, 
-                                    _T("SetupTLS: confused - what we think is the process thread id is being passed as a thread id "),
-                                    NULL, FALSE, FUNC_NAME); 
-          }
-      }
-#endif // SM_DEBUG_CODE
-
       // load this thread's slot value with a pointer to a new SmThreadLocalStorage object
       pTLS = new SmThreadLocalStorage() ;
 #ifdef SM_DEBUG_CODE

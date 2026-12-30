@@ -158,6 +158,8 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- On Windows, a program whose first calls into SMLib come from several threads at once no longer
+  crashes with an access violation.
 - `boolean_difference` and the other booleans keep the wall of a whole circle whole where it becomes one face with the wall
   of an arc on the same circle. The arc's surface could be taken for both though it left a gap, or be widened over a
   narrow one until it lay over itself. A cut made with the body afterwards then gave an empty one without an error, on
