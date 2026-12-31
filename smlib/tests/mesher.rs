@@ -650,3 +650,215 @@ fn refuses_a_face_with_too_many_points() {
     assert!(refused.to_string().contains("points"), "{refused}");
     assert!(ring.tessellate(&quality(0.02, 2.0)).is_ok());
 }
+
+/// The twisted flutes as a vase, hollowed to walls of 2 mm and open at the top: 77 faces, all but three free-form.
+fn flutes_vase() -> Brep {
+    let solid = twisted_flutes(37, 45.0);
+    let top = solid.faces().iter().find(|face| face.surface().is_planar() && face.bounding_box(true).unwrap().0[2] > 59.0).unwrap().handle();
+    solid.shell(-2.0, true, true, true, &[top]).unwrap()
+}
+
+/// The vase with a hole of radius 6 through one side for each turn and height.
+fn cut_vase(cuts: &[(f64, f64)]) -> Brep {
+    cuts.iter().fold(flutes_vase(), |body, &(turn_deg, height)| {
+        let mut drill = pin(6.0, 8.0, 32.0, &[(Y, 90.0), (Z, turn_deg)]);
+        drill.translate([0.0, 0.0, height]).unwrap();
+        boolean_difference(body, drill).unwrap()
+    })
+}
+
+/// Meshes the body with the memory and without one, and holds that both are the same to the last bit.
+fn assert_same_with_memory(name: &str, body: &Brep, quality: &Tessellation, memory: &mut MeshMemory) -> Mesh {
+    let without = body.tessellate_by_mesher(quality).unwrap_or_else(|| panic!("{name}: the mesher left it to SMLib"));
+    let with = body.tessellate_with(quality, memory).unwrap();
+    let bits = |values: &[f32]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+    assert!(bits(with.points()) == bits(without.points()), "{name}: other points with a memory, at {quality:?}");
+    assert!(bits(with.normals()) == bits(without.normals()), "{name}: other normals with a memory, at {quality:?}");
+    assert!(with.stream() == without.stream(), "{name}: other triangles with a memory, at {quality:?}");
+    assert!(with.face_ids() == without.face_ids(), "{name}: other faces with a memory, at {quality:?}");
+    assert_eq!(with.repeated_faces(), without.repeated_faces(), "{name}: at {quality:?}");
+    with
+}
+
+/// Each body of a row is meshed with one memory that goes through all of them, at two qualities in turn: at least so
+/// many of its faces are taken from the memory, and the mesh is the same as without it.
+fn assert_row_remembers(bodies: &[(&str, Brep, usize)]) {
+    let mut memory = MeshMemory::with_limit(256 << 20);
+    for (name, body, least_remembered) in bodies {
+        for (chord, angle_deg) in [(0.05, 15.0), (0.01, 6.0)] {
+            let mesh = assert_same_with_memory(name, body, &quality(chord, angle_deg), &mut memory);
+            assert!(mesh.remembered_faces() >= *least_remembered, "{name}: {} faces remembered at {chord} mm, not {least_remembered}", mesh.remembered_faces());
+        }
+    }
+}
+
+/// A cut through one side of a vase changes the faces it goes through: the others are taken from the memory, all of
+/// those that are the same to the bit before and after it.
+#[test]
+fn remembers_the_faces_of_a_vase_that_a_cut_leaves() {
+    thread::start();
+    let (first, second) = ((0.0, 30.0), (130.0, 40.0));
+    let bodies = [
+        ("the vase", cut_vase(&[]), 0),
+        // of 85 faces
+        ("one cut", cut_vase(&[first]), 66),
+        // of 93
+        ("two cuts", cut_vase(&[first, second]), 74),
+        // of 84
+        ("the first cut higher", cut_vase(&[(0.0, 32.0)]), 66),
+        ("the first cut again", cut_vase(&[first]), 85),
+    ];
+    assert_eq!(bodies.each_ref().map(|(_, body, _)| body.face_count()), [77, 85, 93, 84, 85]);
+    assert_row_remembers(&bodies);
+    drop(bodies);
+    thread::bury();
+}
+
+/// The same for planes, rounds and balls, where the faces that are equal within one body are worked out once as
+/// before, and taken from the memory only for the first of them.
+#[test]
+fn remembers_the_faces_of_drilled_plates_and_balls() {
+    thread::start();
+    let holes: Vec<[f64; 2]> = (0..30).map(|index| [5.0 + 10.0 * f64::from(index % 6), 4.0 + 8.0 * f64::from(index / 6)]).collect();
+    let more_holes: Vec<[f64; 2]> = holes.iter().copied().chain([[10.0, 8.0]]).collect();
+    let drilled = || boolean_difference(ball_with_a_post(), pin(2.0, 0.0, 14.0, &[(Y, 90.0)])).unwrap();
+    let bodies = [
+        ("a plate with 30 holes", perforated_plate(&holes, 0.0), 0),
+        ("a ball with a post", ball_with_a_post(), 0),
+        // the top and the bottom change; a long side, a short one (the others are equal to them), a wall and a rim
+        ("one more hole in the plate", perforated_plate(&more_holes, 0.0), 4),
+        // the ball changes, the post's side and end stay
+        ("one more hole in the ball", drilled(), 2),
+        // all six of its faces that are not equal to another one of them
+        ("the first plate again", perforated_plate(&holes, 0.0), 6),
+    ];
+    assert_row_remembers(&bodies);
+    drop(bodies);
+    thread::bury();
+}
+
+/// What is equal but lies elsewhere, or is a hair larger, is not taken.
+#[test]
+fn takes_no_face_that_is_not_equal_to_the_bit() {
+    thread::start();
+    let holes: Vec<[f64; 2]> = (0..6).map(|index| [7.0 + 14.3 * f64::from(index % 3), 7.1 + 12.9 * f64::from(index / 3)]).collect();
+    for (name, body) in [("a vase", cut_vase(&[(0.0, 30.0)])), ("a plate", perforated_plate(&holes, 31.0))] {
+        let asked = quality(0.01, 6.0);
+        let mut memory = MeshMemory::with_limit(256 << 20);
+        assert_same_with_memory(name, &body, &asked, &mut memory);
+        let copy = assert_same_with_memory(name, &body.copy().unwrap(), &asked, &mut memory);
+        assert_eq!(copy.remembered_faces() + copy.repeated_faces(), body.face_count(), "{name}: a copy");
+
+        let mut moved = body.copy().unwrap();
+        moved.translate([0.25, 0.5, 0.125]).unwrap();
+        let mesh = assert_same_with_memory(name, &moved, &asked, &mut memory);
+        assert_eq!(mesh.remembered_faces(), 0, "{name}, moved");
+
+        let mut larger = body.copy().unwrap();
+        larger.scale([1.0 + 1e-12; 3]).unwrap();
+        let mesh = assert_same_with_memory(name, &larger, &asked, &mut memory);
+        assert_eq!(mesh.remembered_faces(), 0, "{name}, a hair larger");
+    }
+    thread::bury();
+}
+
+/// Every limit of the mesh is part of what is remembered: here only the angle along the edges differs, which changes
+/// no step across a face.
+#[test]
+fn remembers_nothing_across_another_curve_angle() {
+    thread::start();
+    let holes: Vec<[f64; 2]> = (0..6).map(|index| [7.0 + 14.3 * f64::from(index % 3), 7.1 + 12.9 * f64::from(index / 3)]).collect();
+    let body = perforated_plate(&holes, 0.0);
+    let mut memory = MeshMemory::with_limit(256 << 20);
+    for curve_angle_deg in [25.0, 3.0, 25.0] {
+        assert_same_with_memory("a plate", &body, &Tessellation { curve_angle_deg, ..quality(0.5, 25.0) }, &mut memory);
+    }
+    drop(body);
+    thread::bury();
+}
+
+/// A box with a hole, `size` mm long, so that no two sizes share a face.
+fn drilled_box(size: f64) -> Brep {
+    boolean_difference(create_box([0.0; 3], size, size, 5.0).unwrap(), create_cylinder([0.4 * size, 0.5 * size, -1.0], 0.1 * size, 7.0).unwrap()).unwrap()
+}
+
+#[test]
+fn holds_no_more_than_its_limit() {
+    thread::start();
+    let asked = quality(0.02, 10.0);
+    // a free-form surface (whose bits several keys share) and exact shapes, each body another size
+    let mut memory = MeshMemory::with_limit(60_000);
+    let mut most_held = 0;
+    for size in 0..50 {
+        let mut loft = lofted();
+        loft.scale([1.0 + 0.01 * f64::from(size); 3]).unwrap();
+        for body in [loft, drilled_box(20.0 + f64::from(size))] {
+            assert_same_with_memory("one of a hundred", &body, &asked, &mut memory);
+            assert!(memory.held_bytes() <= 60_000, "{} bytes held", memory.held_bytes());
+            most_held = most_held.max(memory.held_bytes());
+        }
+    }
+    assert!(most_held > 30_000, "{most_held} bytes held at the most");
+
+    // a body that alone needs more than the limit
+    let vase = cut_vase(&[(0.0, 30.0)]);
+    for _ in 0..2 {
+        assert_same_with_memory("a large body", &vase, &asked, &mut memory);
+        assert!(memory.held_bytes() <= 60_000, "{} bytes held", memory.held_bytes());
+    }
+    memory.clear();
+    assert_eq!(memory.held_bytes(), 0);
+
+    let mut nothing = MeshMemory::with_limit(0);
+    for _ in 0..2 {
+        let mesh = assert_same_with_memory("no memory", &vase, &asked, &mut nothing);
+        assert_eq!((mesh.remembered_faces(), nothing.held_bytes()), (0, 0));
+    }
+    drop(vase);
+    thread::bury();
+}
+
+/// What was not used for the longest time goes first.
+#[test]
+fn lets_go_of_what_it_used_longest_ago() {
+    thread::start();
+    let asked = quality(0.02, 10.0);
+    let [first, second, third] = [20.0, 21.0, 22.0].map(drilled_box);
+    let mut roomy = MeshMemory::with_limit(1 << 20);
+    assert_same_with_memory("the first", &first, &asked, &mut roomy);
+    assert_same_with_memory("the second", &second, &asked, &mut roomy);
+    // room for two bodies, not for three
+    let mut memory = MeshMemory::with_limit(roomy.held_bytes() * 11 / 10);
+    let mut remembered = |body: &Brep| assert_same_with_memory("a box", body, &asked, &mut memory).remembered_faces();
+    remembered(&first);
+    remembered(&second);
+    let all_of_one = remembered(&first);
+    assert!(all_of_one > 0);
+    remembered(&third);
+    assert_eq!(remembered(&first), all_of_one, "used last but one");
+    assert!(remembered(&second) < all_of_one, "used longest ago");
+    drop((first, second, third));
+    thread::bury();
+}
+
+/// A body left to SMLib leaves nothing behind, though some of its faces were meshed before that showed.
+#[test]
+fn keeps_nothing_of_a_body_it_leaves_to_smlib() {
+    thread::start();
+    let plate = create_box([-30.0, -20.0, 0.0], 60.0, 40.0, 10.0).unwrap();
+    let mut moved = boolean_difference(plate, create_cylinder([0.0, 0.0, -10.0], 5.0, 30.0).unwrap()).unwrap();
+    let hole = moved.faces().iter().find(|face| !face.surface().is_planar()).unwrap().handle();
+    moved.replace_faces(&[hole], 0.0, [40.0, 0.0, 0.0]).unwrap();
+    let mut memory = MeshMemory::with_limit(1 << 20);
+    // SMLib's tessellator, which it is left to, refuses it
+    assert!(moved.tessellate_with(&quality(0.01, 15.0), &mut memory).is_err());
+    assert_eq!(memory.held_bytes(), 0);
+    drop(moved);
+    thread::bury();
+}
+
+#[test]
+fn a_memory_may_go_to_another_thread() {
+    fn may_be_sent<Sent: Send>() {}
+    may_be_sent::<MeshMemory>();
+}

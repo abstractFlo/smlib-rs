@@ -29,6 +29,7 @@ mod mesher;
 
 pub use analytic::{Analytic, Frame};
 use contexts::Contexts;
+pub use mesher::MeshMemory;
 use smlib_sys as ffi;
 
 use std::collections::{HashMap, HashSet};
@@ -567,7 +568,20 @@ impl Brep {
     /// shape, by SMLib's tessellator. An error where a face that is left to SMLib needs more than 300,000
     /// points, for which its tessellator would take many gigabytes.
     pub fn tessellate(&self, quality: &Tessellation) -> Result<Mesh> {
-        match mesher::tessellate(self, quality, None)? {
+        self.tessellate_remembering(quality, None)
+    }
+
+    /// As [`Brep::tessellate`], with what was worked out for bodies meshed with this `memory` before: of a body
+    /// that differs from one of them by a change somewhere, only the faces that changed are triangulated again.
+    /// The mesh is the same to the last bit as without a memory, whatever the memory has seen. A face is taken
+    /// only where everything its triangles follow from is equal to the bit, in place and for this `quality`.
+    /// [`Mesh::remembered_faces`] tells how many were. Nothing of a body that goes to SMLib's tessellator is kept.
+    pub fn tessellate_with(&self, quality: &Tessellation, memory: &mut MeshMemory) -> Result<Mesh> {
+        self.tessellate_remembering(quality, Some(memory))
+    }
+
+    fn tessellate_remembering(&self, quality: &Tessellation, memory: Option<&mut MeshMemory>) -> Result<Mesh> {
+        match mesher::tessellate(self, quality, None, memory)? {
             Some(arrays) => Ok(Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 }),
             None => self.tessellate_by_kernel(quality),
         }
@@ -583,7 +597,7 @@ impl Brep {
         if chords.len() != face_count {
             return Err(Error::new(format!("{} chords for {face_count} faces", chords.len())));
         }
-        match mesher::tessellate(self, quality, Some(chords))? {
+        match mesher::tessellate(self, quality, Some(chords), None)? {
             Some(arrays) => Ok(Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 }),
             None => self.tessellate(quality),
         }
@@ -591,7 +605,7 @@ impl Brep {
 
     /// The body's mesh from this crate's own mesher alone: None for a body it does not cover.
     pub fn tessellate_by_mesher(&self, quality: &Tessellation) -> Option<Mesh> {
-        mesher::tessellate(self, quality, None).ok().flatten().map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
+        mesher::tessellate(self, quality, None, None).ok().flatten().map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
     }
 
     /// The body's mesh from SMLib's tessellator, whatever its faces.
@@ -1953,10 +1967,18 @@ impl Mesh {
     }
 
     /// How many faces took over the triangles of another one of the same shape in the body, laid on
-    /// their own surface: only the others were triangulated.
+    /// their own surface: of the others, those not [`Mesh::remembered_faces`] were triangulated.
     pub fn repeated_faces(&self) -> usize {
         match &self.storage {
             MeshStorage::Own(arrays) => arrays.repeated_faces,
+            MeshStorage::Kernel(_) => 0,
+        }
+    }
+
+    /// How many faces were taken from the [`MeshMemory`] of [`Brep::tessellate_with`], not triangulated again.
+    pub fn remembered_faces(&self) -> usize {
+        match &self.storage {
+            MeshStorage::Own(arrays) => arrays.remembered_faces,
             MeshStorage::Kernel(_) => 0,
         }
     }

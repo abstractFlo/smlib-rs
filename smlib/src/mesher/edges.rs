@@ -3,6 +3,7 @@
 //! chord and angle, and for the steps each face's mesh takes across it.
 
 use super::chart::{Chart, Side};
+use super::memory::Recall;
 use super::repeats::{Between, Repeats};
 use super::{FaceNeeds, Limits};
 use crate::analytic::{cross, dot, length, subtract};
@@ -164,7 +165,15 @@ fn vertex_index<'body>(vertex: Vertex<'body>, points: &mut Vec<Point>, vertex_in
 
 /// An edge's samples, its ends its vertices' points, the points between added to `points`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[FaceNeeds<'body>], repeats: &mut Repeats, points: &mut Vec<Point>, vertex_indices: &mut HashMap<Vertex<'body>, u32>) -> Option<EdgeSamples<'body>> {
+pub(super) fn sample_edge<'body>(
+    edge: &Edge<'body>,
+    limits: &Limits,
+    around: &[FaceNeeds<'body>],
+    repeats: &mut Repeats,
+    recall: &mut Recall<'body, '_>,
+    points: &mut Vec<Point>,
+    vertex_indices: &mut HashMap<Vertex<'body>, u32>,
+) -> Option<EdgeSamples<'body>> {
     let (first, last) = edge.parameter_range().ok()?;
     if first.is_nan() || last.is_nan() || last <= first {
         return None;
@@ -185,7 +194,8 @@ pub(super) fn sample_edge<'body>(edge: &Edge<'body>, limits: &Limits, around: &[
         }
     }
     let ends = [(first, first_point), (last, last_point)];
-    let between = repeats.between_ends(edge, around, || sample_between(edge, limits, around, ends, start == end))?;
+    let sample = || sample_between(edge, limits, around, ends, start == end);
+    let between = repeats.between_ends(edge, around, || recall.between_ends(edge, limits, around, ends, start == end, sample))?;
     let mut indices = Vec::with_capacity(between.points.len() + 2);
     indices.push(vertex_index(first_vertex, points, vertex_indices)?);
     for point in between.points {

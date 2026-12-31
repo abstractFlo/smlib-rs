@@ -6,6 +6,7 @@
 //! parameters SMLib gives it, evaluated by SMLib.
 
 use super::loops::unwrapped;
+use super::memory::Recall;
 use super::repeats::{plane_of, Repeats, SurfacePlace};
 use super::{angle_step, trace, Limits};
 use crate::analytic::{combine, cross, dot, length, normalized, subtract, Analytic, Frame};
@@ -87,6 +88,18 @@ impl std::fmt::Debug for Chart<'_> {
     }
 }
 
+/// What `FreeForm` measures of a surface, without the surface itself: what a memory can keep.
+#[derive(Clone, Copy)]
+pub(super) struct Measures {
+    pub(super) swapped: bool,
+    pub(super) low: [f64; 2],
+    pub(super) high: [f64; 2],
+    pub(super) periods: [f64; 2],
+    pub(super) lengths: [f64; 2],
+    pub(super) turning: [f64; 2],
+    pub(super) poles: [Option<Point>; 2],
+}
+
 /// An edge along a side of a free-form surface's domain, at the side's own pace: how far along the
 /// edge a sample is tells its parameters. Searched for from the sample's point they can be missed
 /// where the surface runs out to a tip and turns back on itself within a fraction of the chord.
@@ -125,6 +138,17 @@ impl<'body> FreeForm<'body> {
 
     pub(super) fn placed(self, place: SurfacePlace) -> Self {
         FreeForm { place: Some(place), ..self }
+    }
+
+    pub(super) fn measures(&self) -> Measures {
+        let FreeForm { swapped, low, high, periods, lengths, turning, poles, .. } = *self;
+        Measures { swapped, low, high, periods, lengths, turning, poles }
+    }
+
+    /// The layout of a surface measured before, not yet compared with others.
+    pub(super) fn with_measures(surface: Surface<'body>, measures: Measures) -> FreeForm<'body> {
+        let Measures { swapped, low, high, periods, lengths, turning, poles } = measures;
+        FreeForm { surface, swapped, low, high, periods, lengths, turning, poles, place: None }
     }
 
     /// The layout of an equal surface at another place.
@@ -432,7 +456,7 @@ impl<'body> FreeForm<'body> {
 
 impl<'body> Chart<'body> {
     /// The chart for a face, or None where none covers the face.
-    pub(super) fn for_face(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<'body>) -> Option<Chart<'body>> {
+    pub(super) fn for_face(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<'body>, recall: &mut Recall<'body, '_>) -> Option<Chart<'body>> {
         let surface = face.surface();
         let Some(shape) = surface.analytic() else {
             if surface.kind() != SurfaceKind::BSpline {
@@ -441,7 +465,10 @@ impl<'body> Chart<'body> {
             let spline = surface.nurbs().ok()?;
             return match plane_of(&spline) {
                 Some(plane) => Some(Chart::Own(plane)),
-                None => repeats.free_form(face, &spline).map(Chart::Free),
+                None => {
+                    recall.note_surface(face, &spline);
+                    repeats.free_form(face, &spline, || recall.free_form(face)).map(Chart::Free)
+                }
             };
         };
         let Analytic::Sphere { frame, radius } = shape else {

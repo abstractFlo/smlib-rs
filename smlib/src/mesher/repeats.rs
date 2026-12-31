@@ -9,7 +9,7 @@
 //! So the mesh is as closed and lies as close to the body as if each had been worked out by itself.
 
 use super::chart::{Chart, FreeForm};
-use super::faces::{FaceMesh, IndexHasher};
+use super::faces::IndexHasher;
 use super::loops::LoopPoint;
 use super::FaceNeeds;
 use crate::analytic::{combine, cross, dot, length, normalized, subtract, Analytic, Frame};
@@ -164,8 +164,8 @@ pub(super) fn plane_of(surface: &NurbsSurface) -> Option<Analytic> {
 
 impl<'body> Repeats<'body> {
     /// The chart of a face on a b-spline surface that is not flat, its measures those of an equal
-    /// surface met before.
-    pub(super) fn free_form(&mut self, face: &Face<'body>, surface: &NurbsSurface) -> Option<FreeForm<'body>> {
+    /// surface met before in this body, or as `measure` finds them.
+    pub(super) fn free_form(&mut self, face: &Face<'body>, surface: &NurbsSurface, measure: impl FnOnce() -> Option<FreeForm<'body>>) -> Option<FreeForm<'body>> {
         let anchor = position(surface.points[0]);
         let mut form = Form { counts: vec![surface.count_u as usize, surface.count_v as usize, surface.degree_u as usize, surface.degree_v as usize], values: Vec::new() };
         for &point in &surface.points {
@@ -179,7 +179,7 @@ impl<'body> Repeats<'body> {
             return Some(known.moved_to(face.surface(), SurfacePlace { form: *index, anchor }));
         }
         let place = SurfacePlace { form: self.surface_count, anchor };
-        let free = FreeForm::new(face)?.placed(place);
+        let free = measure()?.placed(place);
         self.surfaces.keep(form, (self.surface_count, free));
         self.surface_count += 1;
         Some(free)
@@ -206,13 +206,14 @@ impl<'body> Repeats<'body> {
     }
 
     /// Keeps a face's triangles, made of a boundary with these points of the mesh.
-    pub(super) fn keep_face(&mut self, form: Form, place: &Placement, boundary: &[u32], mesh: &FaceMesh, triangles: Vec<[usize; 3]>, points: &[Point]) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn keep_face(&mut self, form: Form, place: &Placement, boundary: &[u32], globals: &[u32], normals: &[Vector], triangles: Vec<[usize; 3]>, points: &[Point]) {
         let mut slots: HashMap<u32, usize, BuildHasherDefault<IndexHasher>> = HashMap::default();
         for (slot, &global) in boundary.iter().enumerate() {
             slots.entry(global).or_insert(slot);
         }
         let mut inside = Vec::new();
-        let corners = mesh.globals.iter().zip(&mesh.normals).map(|(&global, &normal)| {
+        let corners = globals.iter().zip(normals).map(|(&global, &normal)| {
             let slot = *slots.entry(global).or_insert_with(|| {
                 inside.push(seen_from(place, subtract(points[global as usize], place.origin)));
                 boundary.len() + inside.len() - 1

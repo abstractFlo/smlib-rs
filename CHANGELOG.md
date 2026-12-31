@@ -10,6 +10,20 @@ NVIDIA's its SMLib is based on.
 
 ### Added
 
+- `Brep::tessellate_with` and `MeshMemory`: the crate's own mesher remembers, from one body to the
+  next, what did not change. Keep one `MeshMemory::with_limit(bytes)` and mesh every body with it:
+  after a change somewhere, only the faces that changed are triangulated again, and the edges and
+  surfaces beside them worked out anew. The mesh is the same to the last bit as `Brep::tessellate`
+  gives, whatever was meshed before; a face is taken only where all that its triangles follow from
+  is equal to the bit, in place and for the same quality, and `Mesh::remembered_faces` tells how
+  many were. The memory holds about no more than its limit, letting go of what was not used for
+  longest, and can be sent to another thread. Measured on one machine (medians of 7): a hollowed,
+  twisted vase of 77 faces (74 of them free-form) with a cut through two sides (93 faces), meshed
+  after the vase with one of the cuts: at 0.05 mm and 15° 37.7 → 11.9 ms (74 faces remembered), at
+  0.01 mm and 6° 161 → 32 ms. A first body, which the memory has nothing of yet, costs 4 to 6 % more
+  than without one. After those two meshes the memory holds 3 MB at 0.05 mm and 11 MB at 0.01 mm.
+  Not remembered, and worked out each time: the samples along straight lines, surfaces that are
+  neither exact shapes nor B-splines, and a whole sphere.
 - `Brep::tessellate` meshes bodies with a mesher of the crate's own, to the same chord and angles
   as SMLib's tessellator: the mesh stays closed and wound outward. Each edge is sampled once for
   both of its faces; each face is triangulated in its own parameters (a sphere seen

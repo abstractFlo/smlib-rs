@@ -4,19 +4,22 @@
 //! its faces, so the mesh is closed (edges.rs); each face's loops are laid out in a chart of its
 //! surface (chart.rs, loops.rs) and triangulated there, constrained Delaunay, then refined where a
 //! triangle strays further from the surface than the chord or bends more than the angle
-//! (faces.rs). What the body has at several places is worked out once (repeats.rs). A body it does not
-//! cover (loops that do not bound a face as expected, triangles bounded in length or shape) gives None and
-//! goes to SMLib's tessellator.
+//! (faces.rs). What the body has at several places is worked out once (repeats.rs), and what a caller's memory
+//! has from bodies before is not worked out again (memory.rs). A body it does not cover (loops that do not
+//! bound a face as expected, triangles bounded in length or shape) gives None and goes to SMLib's tessellator.
 
 mod chart;
 mod edges;
 mod faces;
 mod loops;
+mod memory;
 mod outline;
 mod repeats;
 
 use crate::{Brep, Edge, Error, Face, Point, Result, Tessellation, Vertex};
 use chart::Chart;
+pub use memory::MeshMemory;
+use memory::Recall;
 use repeats::Repeats;
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -34,6 +37,8 @@ pub(crate) struct MeshArrays {
     pub face_ids: Vec<i32>,
     /// how many faces took over the triangles of an equal one
     pub repeated_faces: usize,
+    /// how many faces were taken from the memory
+    pub remembered_faces: usize,
 }
 
 /// The tolerances asked for, angles in radians. The chord of a face can be a wider one of its own.
@@ -84,10 +89,10 @@ fn trace<T>(why: &str) -> Option<T> {
 
 /// The mesh of the body, or None where this mesher does not cover it. `chords`: how far the mesh of each
 /// face may stray from it, where that is not the same for all; no less than the quality's. An error where SMLib
-/// would not cover it either, for want of memory.
-pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>) -> Result<Option<MeshArrays>> {
+/// would not cover it either, for want of memory. `memory`: what was worked out for bodies before, to take from and add to.
+pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, memory: Option<&mut MeshMemory>) -> Result<Option<MeshArrays>> {
     let mut asked = 0;
-    let mesh = mesh_faces(body, quality, chords, &mut asked);
+    let mesh = mesh_faces(body, quality, chords, memory, &mut asked);
     if mesh.is_none() && asked > MOST_POINTS_FOR_SMLIB {
         return Err(Error::new(format!("a face needs {asked} points to be meshed as finely as this")));
     }
@@ -95,7 +100,7 @@ pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f
 }
 
 /// `asked`: how many points the last face that was looked at needs.
-fn mesh_faces(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, asked: &mut usize) -> Option<MeshArrays> {
+fn mesh_faces(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, memory: Option<&mut MeshMemory>, asked: &mut usize) -> Option<MeshArrays> {
     // triangles of a bounded length or shape (textures) stay SMLib's, whose they have been
     if !(quality.chord > 0.0 && quality.curve_angle_deg > 0.0 && quality.surface_angle_deg > 0.0) || quality.max_aspect != 0.0 || quality.max_edge != 0.0 {
         return None;
@@ -103,10 +108,11 @@ fn mesh_faces(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, asked
     let limits = Limits::new(body, quality)?;
     let faces = body.faces();
     let mut repeats = Repeats::new();
+    let mut recall = Recall::new(memory);
     let mut needs: HashMap<Face, FaceNeeds> = HashMap::with_capacity(faces.len());
     for (index, face) in faces.iter().enumerate() {
         let chord = chords.map_or(limits.chord, |chords| chords[index].max(limits.chord));
-        needs.insert(*face, face_needs(face, &Limits { chord, ..limits }, &mut repeats)?);
+        needs.insert(*face, face_needs(face, &Limits { chord, ..limits }, &mut repeats, &mut recall)?);
     }
     let mut points: Vec<Point> = Vec::new();
     let mut vertex_indices: HashMap<Vertex, u32> = HashMap::new();
@@ -115,15 +121,16 @@ fn mesh_faces(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, asked
         let around: Vec<FaceNeeds> = edge.faces().iter().filter_map(|face| needs.get(face).copied()).collect();
         // both faces have its samples, so they are as fine as the finer one asks for
         let finest = around.iter().map(|needs| needs.limits).min_by(|first, second| first.chord.total_cmp(&second.chord)).unwrap_or(limits);
-        let sampled = edges::sample_edge(&edge, &finest, &around, &mut repeats, &mut points, &mut vertex_indices)?;
+        let sampled = edges::sample_edge(&edge, &finest, &around, &mut repeats, &mut recall, &mut points, &mut vertex_indices)?;
         samples.insert(edge, sampled);
     }
     let boundary_points = points.len();
-    let mut mesh = MeshArrays { points: Vec::new(), normals: Vec::new(), stream: Vec::new(), face_ids: Vec::new(), repeated_faces: 0 };
+    let mut mesh = MeshArrays { points: Vec::new(), normals: Vec::new(), stream: Vec::new(), face_ids: Vec::new(), repeated_faces: 0, remembered_faces: 0 };
     for (face_id, face) in faces.iter().enumerate() {
         let face_needs = &needs[face];
         *asked = 0;
-        faces::mesh_face(face, face_id as i32, face_needs, &samples, &face_needs.limits, &mut repeats, &mut points, &mut mesh, asked).or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
+        faces::mesh_face(face, face_id as i32, face_needs, &samples, &face_needs.limits, &mut repeats, &mut recall, &mut points, &mut mesh, asked)
+            .or_else(|| trace(&format!("face {face_id} ({:?}) did not mesh", face_needs.chart)))?;
     }
     mesh.repeated_faces = repeats.taken_over;
     // free-form faces run out to such tips; a body of planes and rounds can have a great many triangles
@@ -131,6 +138,7 @@ fn mesh_faces(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, asked
         cancel_opposites(&mut mesh, boundary_points);
     }
     mesh.points = points.iter().flat_map(|point| point.map(|coordinate| coordinate as f32)).collect();
+    mesh.remembered_faces = recall.finish();
     Some(mesh)
 }
 
@@ -165,8 +173,8 @@ fn cancel_opposites(mesh: &mut MeshArrays, boundary_points: usize) {
 }
 
 /// A face's chart and its steps, its v range told by its corners.
-fn face_needs<'body>(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<'body>) -> Option<FaceNeeds<'body>> {
-    let chart = Chart::for_face(face, limits, repeats)?;
+fn face_needs<'body>(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<'body>, recall: &mut Recall<'body, '_>) -> Option<FaceNeeds<'body>> {
+    let chart = Chart::for_face(face, limits, repeats, recall)?;
     let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
     for vertex in face.vertices() {
         if let Some([_, v]) = chart.parameters(vertex.point().ok()?) {

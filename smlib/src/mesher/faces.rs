@@ -6,6 +6,7 @@
 use super::chart::Chart;
 use super::edges::{self, EdgeSamples};
 use super::loops::{self, Boundary};
+use super::memory::{MeshedFace, Recall};
 use super::outline::{Outline, Segment};
 use super::repeats::{face_form, Repeats};
 use super::{trace, FaceNeeds, Limits, MeshArrays};
@@ -210,7 +211,18 @@ impl<'body> FaceMesh<'body> {
 /// The face's triangles added to the mesh, or None where this mesher does not cover the face. `asked`: how many points
 /// the face is found to need, as far as it came.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &HashMap<Edge, EdgeSamples>, limits: &Limits, repeats: &mut Repeats, points: &mut Vec<Point>, mesh: &mut MeshArrays, asked: &mut usize) -> Option<()> {
+pub(super) fn mesh_face<'body>(
+    face: &Face<'body>,
+    face_id: i32,
+    needs: &FaceNeeds<'body>,
+    samples: &HashMap<Edge, EdgeSamples>,
+    limits: &Limits,
+    repeats: &mut Repeats,
+    recall: &mut Recall<'body, '_>,
+    points: &mut Vec<Point>,
+    mesh: &mut MeshArrays,
+    asked: &mut usize,
+) -> Option<()> {
     let shape = &needs.chart;
     if shape.is_whole_sphere() {
         return mesh_whole_sphere(face, face_id, needs, samples, limits, points, mesh, asked);
@@ -225,6 +237,17 @@ pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &
         write_out(&globals, &normals, triangles, sense, face_id, mesh);
         return Some(());
     }
+    let key = recall.face_key(needs, &loops, points);
+    if let Some(known) = key.as_ref().and_then(|key| recall.find_face(key)) {
+        let globals = known.add_points(&around, points);
+        write_out(&globals, &known.normals, &known.triangles, sense, face_id, mesh);
+        // for the faces of this body that are equal to this one, as if it had been triangulated here
+        if let Some((form, place)) = form {
+            repeats.keep_face(form, &place, &around, &globals, &known.normals, known.triangles.clone(), points);
+        }
+        return Some(());
+    }
+    let first_inside = points.len();
     let boundary = loops::boundary(needs, &loops, limits, points)?;
     let (low, high) = (boundary.low, boundary.high);
     let steps = shape.steps(limits, low[1], high[1]);
@@ -255,8 +278,11 @@ pub(super) fn mesh_face(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &
     constrain_boundary(&mut face_mesh, shape, limits, &boundary, points)?;
     let triangles = finish(&mut face_mesh, steps, low, high, limits, points, asked)?;
     write_out(&face_mesh.globals, &face_mesh.normals, &triangles, sense, face_id, mesh);
+    if let Some(key) = key {
+        recall.keep_face(key, MeshedFace::new(&around, first_inside, points, &face_mesh.globals, &face_mesh.normals, &triangles));
+    }
     if let Some((form, place)) = form {
-        repeats.keep_face(form, &place, &around, &face_mesh, triangles, points);
+        repeats.keep_face(form, &place, &around, &face_mesh.globals, &face_mesh.normals, triangles, points);
     }
     Some(())
 }
