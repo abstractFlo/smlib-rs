@@ -223,7 +223,10 @@ impl<'body> FreeForm<'body> {
     /// constant u there.
     fn unit_normal(&self, at: [f64; 2], along_u: Vector, along_v: Vector) -> Vector {
         let normal = cross(along_u, along_v);
-        if self.poles == [None; 2] || length(normal) > 1e-12 * self.lengths[0] * self.lengths[1] {
+        // a side that shrinks to a point may do so only nearly (SMLib's corner patches of a fillet): the derivative
+        // along it is then small but not 0, and the cross product points anywhere
+        let on_pole = (0..2).any(|end| self.poles[end].is_some() && at[1] == [self.low[1], self.high[1]][end]);
+        if self.poles == [None; 2] || (!on_pole && length(normal) > 1e-12 * self.lengths[0] * self.lengths[1]) {
             return normalized(normal);
         }
         let inward = 1e-6 * (self.high[1] - self.low[1]);

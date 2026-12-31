@@ -947,3 +947,64 @@ fn keeps_the_chord_of_each_place() {
         }
     }
 }
+
+/// A ball with a box joined into its side, the edges between them rounded: at each corner of the box SMLib makes a
+/// patch with one side shrunk to a point, but not quite.
+fn ball_with_a_rounded_box() -> Brep {
+    let joined = create_box([-8.0, -33.0, -16.0], 16.0, 18.0, 13.0).unwrap();
+    let mut body = boolean_union(create_sphere([0.0; 3], 25.0).unwrap(), joined).unwrap();
+    let edges: Vec<EdgeHandle> = body.edges().iter().filter(|edge| edge.faces().iter().filter(|face| face.surface().is_planar()).count() == 1).map(|edge| edge.handle()).collect();
+    body.fillet_edges(&edges, 1.5, CrossSection::Circular, 1, 1.0).unwrap();
+    body
+}
+
+/// The point that a side of a face's domain shrinks to, and the surface's normals a little way inside along that side:
+/// those it comes to the point with.
+fn pole_of(face: Face) -> Option<([f64; 3], Vec<[f64; 3]>)> {
+    if face.surface().is_planar() || face.surface().analytic().is_some() {
+        return None;
+    }
+    let (low, high) = face.surface().uv_domain();
+    [(0, low[0], 1.0), (0, high[0], -1.0), (1, low[1], 1.0), (1, high[1], -1.0)].into_iter().find_map(|(axis, end, inward)| {
+        let at = |along: u32, share: f64| {
+            let mut uv = [end + inward * share * (high[axis] - low[axis]); 2];
+            uv[1 - axis] = low[1 - axis] + f64::from(along) / 200.0 * (high[1 - axis] - low[1 - axis]);
+            uv
+        };
+        let points: Vec<[f64; 3]> = (0..=200).map(|step| face.surface().evaluate(at(step, 0.0)[0], at(step, 0.0)[1]).unwrap()).collect();
+        let is_a_point = points.iter().all(|point| (0..3).all(|axis| (point[axis] - points[0][axis]).abs() < 1e-6));
+        is_a_point.then(|| (points[0], (0..=200).map(|step| face.outward_normal_at_uv(at(step, 1e-4)[0], at(step, 1e-4)[1]).unwrap()).collect()))
+    })
+}
+
+/// The cross product at such a point was taken for the surface's normal there, and it points anywhere: at some chords
+/// the mesh looked folded over and the body went to SMLib, at others it had normals a quarter turn off.
+#[test]
+fn meshes_patches_whose_side_is_nearly_a_point() {
+    thread::start();
+    let body = ball_with_a_rounded_box();
+    for (chord, angle_deg) in [(0.05, 10.0), (0.01, 15.0), (0.005, 5.0)] {
+        // towards such a point lines on the surface leave side by side, and three points of two of them make a sliver,
+        // whose plane says nothing about the surface's: far lower than the chord
+        assert_faithful_but_for_slivers("a ball with a rounded box", &body, chord, angle_deg, 0.02, chord / 25.0);
+    }
+    let mesh = body.tessellate_by_mesher(&quality(0.005, 5.0)).unwrap();
+    let poles: Vec<_> = body.faces().into_iter().map(pole_of).collect();
+    let mut looked_at = 0;
+    for (corner, &index) in mesh.stream().chunks(4).flat_map(|record| &record[1..]).enumerate() {
+        let Some((pole, fan)) = &poles[mesh.face_ids()[corner / 3] as usize] else {
+            continue;
+        };
+        let point = [0, 1, 2].map(|axis| f64::from(mesh.points()[3 * index as usize + axis]));
+        if (0..3).all(|axis| (point[axis] - pole[axis]).abs() < 1e-4) {
+            let normal = [0, 1, 2].map(|axis| f64::from(mesh.normals()[3 * corner + axis]));
+            // the normals are unit ones: within 2 degrees of one of the fan
+            let nearest = fan.iter().map(|of_fan| (0..3).map(|axis| normal[axis] * of_fan[axis]).sum::<f64>()).fold(-1.0, f64::max);
+            assert!(nearest > 2.0_f64.to_radians().cos(), "a normal at a pole {:.0} degrees off the surface's", nearest.acos().to_degrees());
+            looked_at += 1;
+        }
+    }
+    assert!(looked_at >= 4, "{looked_at} corners at the poles");
+    drop(body);
+    thread::bury();
+}

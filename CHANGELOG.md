@@ -186,6 +186,13 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- The crate's own mesher gave a normal that points anywhere at the pole of a free-form face whose
+  side shrinks to a point only nearly, as SMLib's corner patches of a fillet do (a box joined into a
+  ball, the edges between them rounded). At some chords the mesh then looked folded over there, and
+  the whole body went to SMLib's tessellator; at others the mesh had normals a quarter turn off at
+  the pole. Such a body is now meshed by the crate's mesher: that one at 0.05 mm and 10° in 8 ms in
+  place of 50 ms. Other meshes keep their points and triangles; normals at a pole may differ by a
+  rounding.
 - On Windows, a program whose first calls into SMLib come from several threads at once no longer
   crashes with an access violation.
 - `boolean_difference` and the other booleans keep the wall of a whole circle whole where it becomes one face with the wall
