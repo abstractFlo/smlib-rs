@@ -4976,6 +4976,97 @@ SmStatus SmPrimitiveCreation::CreateCurveSweepFromFaces
 } // end SmPrimitiveCreation::CreateCurveSweepFromFaces
 
 /*******************************************************************//**
+PURPOSE: smlib-rs: whether a path is an arc of one turn at most, and if
+         so its circle (the path runs counterclockwise about the Z axis,
+         from its start on the X axis) and the angle that it turns.
+
+NOTES: Helper function for CreateCurveSweep
+***********************************************************************/
+static SmBoolean FindPathArc
+(
+  const SmBSplineCurve& crPath,
+  double                dTol,
+  SmAxis2Placement&     rCircle,
+  double&               rdTurnDeg
+)
+{
+  double dRadius = 0.0, dStartDeg = 0.0, dEndDeg = 0.0;
+  SmTArray<double> sKnots;
+  if( !crPath.IsArc( 8, dTol, rCircle, dRadius, dStartDeg, dEndDeg ) || crPath.GetKnots( sKnots ) != SM_SUCCESS )
+    { return FALSE; }
+
+  // IsArc looks at a few points, which a path that leaves the circle between them passes too. Each
+  // knot span is one rational piece: 2 * degree + 1 of its points on the circle hold all of it there.
+  const SmPoint3d sCenter = rCircle.GetOriginRef();
+  const SmVector3d sAxis = rCircle.GetZAxis();
+  const ULONG lStepsPerSpan = 2 * crPath.GetDegree();
+  SmVector3d sLastOutward = rCircle.GetXAxisRef();
+  double dTurnRad = 0.0;
+  for( ULONG ii = 0; ii + 1 < sKnots.GetSize(); ii++ )
+  {
+    for( ULONG jj = 1; jj <= lStepsPerSpan; jj++ )
+    {
+      SmVector3d sPointAndTangent[2];
+      const double dParam = sKnots[ii] + ( sKnots[ii + 1] - sKnots[ii] ) * jj / lStepsPerSpan;
+      if( crPath.Evaluate( dParam, 1, TRUE, sPointAndTangent ) != SM_SUCCESS )
+        { return FALSE; }
+
+      const SmVector3d sOutward = sPointAndTangent[0] - sCenter;
+      if( smos_Fabs( sOutward.Length() - dRadius ) > dTol || smos_Fabs( sOutward.Dot( sAxis ) ) > dTol
+          || sPointAndTangent[1].Dot( sAxis * sOutward ) <= 0.0 )
+        { return FALSE; }
+
+      dTurnRad += atan2( sAxis.Dot( sLastOutward * sOutward ), sLastOutward.Dot( sOutward ) );
+      sLastOutward = sOutward;
+    }
+  }
+
+  rdTurnDeg = SM_RAD2DEG( dTurnRad );
+  if( smos_Fabs( rdTurnDeg - 360.0 ) < SM_EFF_ZERO_SQRT )
+    { rdTurnDeg = 360.0; }
+  return rdTurnDeg <= 360.0;
+
+} // end static FindPathArc
+
+/*******************************************************************//**
+PURPOSE: smlib-rs: whether all of a profile curve lies in the plane of an
+         arc path's start and axis, on the path's side of the axis, so that
+         turning it about the axis sweeps it along the path.
+
+NOTES: Helper function for CreateCurveSweep. A curve lies within its
+       control points, so these are asked.
+***********************************************************************/
+static SmBoolean IsBesideArcAxis
+(
+  const SmBSplineCurve&   crProfile,
+  const SmBSplineCurve&   crPath,
+  const SmAxis2Placement& crCircle,
+  double                  dTol
+)
+{
+  SmVector3d sStartAndTangent[2];
+  SmTArray<SmPoint3d> sControlPoints;
+  SmTArray<double> sWeights;
+  if( crPath.Evaluate( crPath.GetNaturalInterval().GetMin(), 1, FALSE, sStartAndTangent ) != SM_SUCCESS
+      || crProfile.GetControlPolygon( sControlPoints, sWeights ) != SM_SUCCESS )
+    { return FALSE; }
+
+  SmVector3d sTangent = sStartAndTangent[1];
+  SmVector3d sOutward = sStartAndTangent[0] - crCircle.GetOriginRef();
+  if( sTangent.Unitize() != SM_SUCCESS || sOutward.Unitize() != SM_SUCCESS )
+    { return FALSE; }
+
+  for( ULONG ii = 0; ii < sControlPoints.GetSize(); ii++ )
+  {
+    if( smos_Fabs( ( sControlPoints[ii] - sStartAndTangent[0] ).Dot( sTangent ) ) > dTol
+        || ( sControlPoints[ii] - crCircle.GetOriginRef() ).Dot( sOutward ) <= dTol )
+      { return FALSE; }
+  }
+  return TRUE;
+
+} // end static IsBesideArcAxis
+
+/*******************************************************************//**
 PURPOSE: Create a solid primitive by sweeping the given curves along the given path.
 
 NOTES: 
@@ -5384,6 +5475,17 @@ SmStatus SmPrimitiveCreation::CreateCurveSweep
 
   // Now create the composite curve(s) from the curves in sNurbs.
   double dTol = pBrep->GetTolerance();
+
+  // smlib-rs: along an arc, a turn about its axis makes the walls exactly: planes, cylinders, cones,
+  // tori and turned curves, where the general sweep approximates them with hundreds of points. Not
+  // for a profile that reaches the axis: that is left to the general sweep.
+  SmAxis2Placement sPathCircle;
+  double dTurnDeg = 0.0;
+  SmBoolean bTurnAboutArcAxis = pOptions->bTurnAlongArcPaths && !pOptions->bTranslationalSweep && pScaled == NULL
+                                && FindPathArc( *pPathCurveCopy, dTol, sPathCircle, dTurnDeg );
+  for( ii = 0; bTurnAboutArcAxis && ii < sNurbs.GetSize(); ii++ )
+    { bTurnAboutArcAxis = IsBesideArcAxis( *sNurbs[ii], *pPathCurveCopy, sPathCircle, dTol ); }
+
   SER( SmCompositeCurve::BuildCompositesFromCurves
   ( *pContext,       // in : context for new object construction 
        sNurbs,          // in : unordered curves to connect into composites                             
@@ -5444,8 +5546,17 @@ SmStatus SmPrimitiveCreation::CreateCurveSweep
     // The path has already been rotated along the x axis
     SmObjDelete sCleanNurb( pCompNurb );
     SmBSplineSurface *pNewBSS = NULL;
-    SER( SmBSplineSurface::CreateSweepSurface( *pContext, pCompNurb, pPathCurveCopy , pScaled,
-         pOptions->bTranslationalSweep, bAppoxTol3d, pNewBSS ) );
+    if( bTurnAboutArcAxis )
+    {
+      // smlib-rs: U runs along the path and V along the profile, as in the general sweep
+      SER( SmBSplineSurface::CreateSurfOfRevolution( *pContext, pCompNurb, sPathCircle.GetOriginRef(),
+           sPathCircle.GetZAxis(), dTurnDeg, pNewBSS, FALSE ) );
+    }
+    else
+    {
+      SER( SmBSplineSurface::CreateSweepSurface( *pContext, pCompNurb, pPathCurveCopy , pScaled,
+           pOptions->bTranslationalSweep, bAppoxTol3d, pNewBSS ) );
+    }
 
 #ifdef SM_DEBUG_CODE
     // GREEN: Draw each swept surface
@@ -5832,6 +5943,7 @@ static void SweepProfilesAlongPath
   sOptions.bTranslationalSweep = FALSE;
   sOptions.bMoveProfileCenterToPath = bMoveProfileCenterToPath;
   sOptions.bOrientProfilePerpendicularToPath = FALSE;
+  sOptions.bTurnAlongArcPaths = TRUE;
 
   SmPrimitiveCreation pPC( pBrep->GetInfiniteRegion() );
   pPC.CreateCurveSweep( rProfileCurves, bsPath, pScaleReference, pScaleCurve, dTol,

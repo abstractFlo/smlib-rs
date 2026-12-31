@@ -186,6 +186,12 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- `sweep_along_planar_path` makes exact walls along the arcs of its path: planes, cylinders, cones and
+  turned surfaces of a few control points, as `rotational_sweep` does, in place of approximations of up
+  to hundreds of points along each bend. What follows on such a body is much faster, and a shell of a
+  rounded profile led round a bend, which was refused, is now made. Where the approximation left one
+  flat wall in several faces, it is now one. Not where the profile reaches the bend's axis, or where
+  the path turns a sharp corner right at the start or end of the arc.
 - The crate's own mesher gave a normal that points anywhere at the pole of a free-form face whose
   side shrinks to a point only nearly, as SMLib's corner patches of a fillet do (a box joined into a
   ball, the edges between them rounded). At some chords the mesh then looked folded over there, and

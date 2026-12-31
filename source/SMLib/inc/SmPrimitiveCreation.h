@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmPrimitiveCreation.h
@@ -85,6 +86,8 @@ class SmSweepOptions
       SmBoolean bOrientProfilePerpendicularToPath = false; // if true, orient the profile so that it begins perpendicular to the path
       SmBoolean bMoveToProfile = false;                    // if true, move the result back to the original position of the profile
                                                            // otherwise the result will be at the path
+      SmBoolean bTurnAlongArcPaths = false;                // smlib-rs: if true and the path is an arc, turn the profile about
+                                                           // the arc's axis for exact surfaces, where that gives the same body
 } ;
 
 /*******************************************************************//**
