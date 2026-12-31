@@ -49,13 +49,20 @@ pub(super) struct Boundary {
 /// The face's loops laid out, or None where they do not bound it as this mesher expects.
 pub(super) fn boundary(needs: &FaceNeeds, loops: &[Vec<LoopPoint>], limits: &Limits, points: &[Point]) -> Option<Boundary> {
     let chart = &needs.chart;
+    let is_sphere = matches!(chart, Chart::Stereographic { .. });
     let pole_step = needs.steps[0].unwrap_or(limits.surface_angle);
     let mut layouts = Vec::new();
-    // how many layouts the outer loop, which comes first, gave
+    // how many layouts the first loop gave: the outer one, where the face has one
     let mut outer_layouts = None;
     for loop_points in loops {
         let (globals, known): (Vec<u32>, Vec<Option<[f64; 2]>>) = loop_points.iter().copied().unzip();
-        layouts.extend(lay_out(chart, globals, &known, points, limits, pole_step)?);
+        let pieces = lay_out(chart, globals, &known, points, limits, pole_step)?;
+        // A loop that only runs out and back bounds nothing: the seam of a ball with holes in it. Seen from a point off
+        // the face a sphere needs no seam, its holes alone bound the face; a surface laid out in its own parameters does.
+        if pieces.is_empty() && !is_sphere {
+            return trace("a loop of a face encloses nothing");
+        }
+        layouts.extend(pieces);
         outer_layouts.get_or_insert(layouts.len());
     }
     if layouts.is_empty() || layouts.iter().any(|layout| layout.turns[1] != 0 || layout.turns[0].abs() > 1) {
@@ -83,8 +90,14 @@ pub(super) fn boundary(needs: &FaceNeeds, loops: &[Vec<LoopPoint>], limits: &Lim
         }
     }
     // a hole outside its face's outer loop (left there by an edit its neighbours could not follow)
-    // would be meshed as a piece of the face: such a face is SMLib's to mesh, whose mesh shows it
-    if cut.is_none() && outer_layouts == Some(1) && layouts[1..].iter().any(|hole| lies_outside(hole, &layouts[0])) {
+    // would be meshed as a piece of the face: such a face is SMLib's to mesh, whose mesh shows it. On a sphere what is
+    // outside depends on where it is seen from: of two holes side by side, as a seam cut in two can leave them, each
+    // lies outside the other, and both go round the same way; a hole moved out of its outer loop goes round the other way.
+    let is_misplaced = |hole: &Layout| {
+        let outer = &layouts[0];
+        lies_outside(hole, outer) && (!is_sphere || (lies_outside(outer, hole) && hole.twice_area() * outer.twice_area() < 0.0))
+    };
+    if cut.is_none() && outer_layouts == Some(1) && layouts[1..].iter().any(is_misplaced) {
         return trace("a hole of a face lies outside its outer loop");
     }
     let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
@@ -264,43 +277,31 @@ fn walk_loop(raw: &[([f64; 2], bool)], globals: &[u32], periods: [f64; 2], pole_
     Some(walk)
 }
 
-/// The loop's points in parameters, split where it runs out and back along a slit, or None where
-/// it lies off the surface or encloses nothing.
+/// The loop's points in parameters, split where it runs out and back along a slit, none where it does
+/// only that; None where it lies off the surface or a piece of it encloses nothing.
 fn lay_out(chart: &Chart, globals: Vec<u32>, known: &[Option<[f64; 2]>], points: &[Point], limits: &Limits, pole_step: f64) -> Option<Vec<Layout>> {
     let periods = chart.periods();
-    let raw = chart.loop_parameters(&globals, known, points, limits)?;
-    let mut walk = walk_loop(&raw, &globals, periods, pole_step, &[])?;
+    let raw = chart.loop_parameters(&globals, known, points, limits).or_else(|| trace("a point of a face's loop lies off its surface"))?;
+    let mut walk = walk_loop(&raw, &globals, periods, pole_step, &[]).or_else(|| trace("a face's loop cannot be walked past a pole"))?;
     if walk.turnbacks > 0 {
         // where the loop turns back at a pole along the edge it came (a cone's seam to its apex),
         // it goes once round the axis there, one way or the other: as many each way as close it
         let wanted = -walk.turns[0];
         if (walk.turnbacks as i64) < wanted.abs() || (walk.turnbacks as i64 + wanted) % 2 != 0 {
-            return None;
+            return trace("a face's loop turns back at poles too seldom to close");
         }
         let mut turns_at: Vec<i64> = std::iter::repeat_n(wanted.signum(), wanted.unsigned_abs() as usize).collect();
         while turns_at.len() < walk.turnbacks {
             turns_at.extend([1, -1]);
         }
-        walk = walk_loop(&raw, &globals, periods, pole_step, &turns_at)?;
+        walk = walk_loop(&raw, &globals, periods, pole_step, &turns_at).or_else(|| trace("a face's loop cannot be walked past a pole"))?;
     }
     straighten(&mut walk.parameters);
     let layouts = split_at_slits(walk);
-    for layout in &layouts {
-        if layout.turns == [0, 0] {
-            // a loop that encloses nothing (a whole sphere's seam from pole to pole and back)
-            let count = layout.parameters.len();
-            let twice_area: f64 = (0..count)
-                .map(|index| {
-                    let (from, to) = (layout.parameters[index], layout.parameters[(index + 1) % count]);
-                    from[0] * to[1] - to[0] * from[1]
-                })
-                .sum();
-            if twice_area.abs() < 1e-12 {
-                return None;
-            }
-        }
+    if layouts.iter().any(|layout| layout.turns == [0, 0] && layout.twice_area().abs() < 1e-12) {
+        return trace("a piece of a face's loop encloses nothing");
     }
-    (!layouts.is_empty()).then_some(layouts)
+    Some(layouts)
 }
 
 /// Runs of three or more points in a row whose u (or v) agrees but for rounding given exactly the
@@ -402,6 +403,12 @@ impl Layout {
             at[0] += by[0];
             at[1] += by[1];
         }
+    }
+
+    /// Twice the area the loop encloses, positive where it goes round as u turns to v.
+    fn twice_area(&self) -> f64 {
+        let next = self.parameters.iter().cycle().skip(1);
+        self.parameters.iter().zip(next).map(|(from, to)| from[0] * to[1] - to[0] * from[1]).sum()
     }
 
     fn mean(&self) -> [f64; 2] {

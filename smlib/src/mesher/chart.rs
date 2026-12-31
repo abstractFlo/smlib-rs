@@ -9,7 +9,7 @@ use super::loops::unwrapped;
 use super::repeats::{plane_of, Repeats, SurfacePlace};
 use super::{angle_step, trace, Limits};
 use crate::analytic::{combine, cross, dot, length, normalized, subtract, Analytic, Frame};
-use crate::{Edge, Face, Point, Surface, SurfaceKind, Vector};
+use crate::{Edge, Face, Point, Surface, SurfaceKind, Vector, Vertex};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy)]
@@ -22,6 +22,40 @@ pub(super) enum Chart<'body> {
     Stereographic { frame: Frame, radius: f64, whole: bool },
     /// a free-form surface in SMLib's parameters
     Free(FreeForm<'body>),
+}
+
+/// The directions from a sphere's centre to a few points along an edge of its face.
+fn directions_along(edge: &Edge, centre: Point) -> Option<[Vector; 5]> {
+    let (first, last) = edge.parameter_range().ok()?;
+    let mut directions = [[0.0; 3]; 5];
+    for (step, direction) in directions.iter_mut().enumerate() {
+        *direction = normalized(subtract(edge.point_at(first + (last - first) * step as f64 / 4.0).ok()?, centre));
+    }
+    Some(directions)
+}
+
+/// The directions from a sphere's centre to the middle of each hole of its face: of the edges that share vertices,
+/// the seam left out, which has the face on both sides and runs from one hole to another.
+fn hole_middles(face: &Face, centre: Point) -> Vec<Vector> {
+    let mut holes: Vec<(Vec<Vertex>, Vector)> = Vec::new();
+    for edge in face.edges() {
+        if edge.faces().iter().all(|other| other == face) {
+            continue;
+        }
+        let (start, end) = edge.vertices();
+        let mut vertices: Vec<Vertex> = start.into_iter().chain(end).collect();
+        let mut sum = directions_along(&edge, centre).into_iter().flatten().fold([0.0; 3], |sum, direction| combine(sum, &[(1.0, direction)]));
+        holes.retain(|(others, other_sum)| {
+            let is_of_the_same_hole = others.iter().any(|vertex| vertices.contains(vertex));
+            if is_of_the_same_hole {
+                vertices.extend_from_slice(others);
+                sum = combine(sum, &[(1.0, *other_sum)]);
+            }
+            !is_of_the_same_hole
+        });
+        holes.push((vertices, sum));
+    }
+    holes.into_iter().map(|(_, sum)| normalized(sum)).collect()
 }
 
 /// A free-form surface as the mesher lays it out: SMLib's parameters, u and v swapped where only v
@@ -397,7 +431,7 @@ impl<'body> FreeForm<'body> {
 }
 
 impl<'body> Chart<'body> {
-    /// The chart for a face, or None where none covers the face (a whole sphere).
+    /// The chart for a face, or None where none covers the face.
     pub(super) fn for_face(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<'body>) -> Option<Chart<'body>> {
         let surface = face.surface();
         let Some(shape) = surface.analytic() else {
@@ -415,10 +449,7 @@ impl<'body> Chart<'body> {
         };
         let mut around = Vec::new();
         for edge in face.edges() {
-            let (first, last) = edge.parameter_range().ok()?;
-            for step in 0..=4 {
-                around.push(normalized(subtract(edge.point_at(first + (last - first) * step as f64 / 4.0).ok()?, frame.origin)));
-            }
+            around.extend(directions_along(&edge, frame.origin)?);
         }
         // the point to see the sphere from: as far from the face's edges as one of a few
         // directions comes, and off the face
@@ -449,7 +480,9 @@ impl<'body> Chart<'body> {
         .collect();
         eyes.sort_by(|first, second| first.0.total_cmp(&second.0));
         let on_face = (1e-3 * limits.chord).max(1e-9);
-        for (_, eye) in eyes {
+        // last the middle of each hole, for one too small for any of those to fall into
+        let small_holes = std::iter::once_with(|| hole_middles(face, frame.origin)).flatten();
+        for eye in eyes.into_iter().map(|(_, eye)| eye).chain(small_holes) {
             if face.closest_point(combine(frame.origin, &[(radius, eye)])).ok()?.1 > on_face {
                 let middle = eye.map(|coordinate| -coordinate);
                 let helper = if middle[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
@@ -636,12 +669,18 @@ impl<'body> Chart<'body> {
         Some(laid_out)
     }
 
-    /// The chart's parameters of the face's point at SMLib's `uv`: its own where they are SMLib's.
-    pub(super) fn parameters_of_surface_uv(&self, point: Point, uv: [f64; 2]) -> Option<[f64; 2]> {
+    /// The shape's unit normal at the face's point at SMLib's `uv`, which is the chart's where the surface is
+    /// free-form.
+    pub(super) fn normal_at_surface_uv(&self, point: Point, uv: [f64; 2]) -> Vector {
         match self {
-            Chart::Free(free) if free.swapped => Some([uv[1], uv[0]]),
-            Chart::Free(_) => Some(uv),
-            _ => self.parameters(point),
+            Chart::Own(shape) => {
+                let [u, v] = shape.parameters(point);
+                shape.normal(u, v)
+            }
+            // the way from the centre, also at the point the sphere is seen from, which has no parameters
+            Chart::Stereographic { frame, .. } => normalized(subtract(point, frame.origin)),
+            Chart::Free(free) if free.swapped => self.normal(uv[1], uv[0]),
+            Chart::Free(_) => self.normal(uv[0], uv[1]),
         }
     }
 

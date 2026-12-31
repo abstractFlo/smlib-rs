@@ -4,8 +4,9 @@
 //! its faces, so the mesh is closed (edges.rs); each face's loops are laid out in a chart of its
 //! surface (chart.rs, loops.rs) and triangulated there, constrained Delaunay, then refined where a
 //! triangle strays further from the surface than the chord or bends more than the angle
-//! (faces.rs). What the body has at several places is worked out once (repeats.rs). A body it does not cover (a whole sphere, loops that do not bound a face as
-//! expected, triangles bounded in length or shape) gives None and goes to SMLib's tessellator.
+//! (faces.rs). What the body has at several places is worked out once (repeats.rs). A body it does not
+//! cover (loops that do not bound a face as expected, triangles bounded in length or shape) gives None and
+//! goes to SMLib's tessellator.
 
 mod chart;
 mod edges;

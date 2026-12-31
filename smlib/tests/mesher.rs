@@ -63,6 +63,83 @@ fn ball_drilled_through() -> Brep {
     body
 }
 
+/// A cylinder from `from` to `to` out along +z, then turned about the origin. The seam of SMLib's ball runs from pole
+/// to pole, along z, through +x: what is turned to +y meets neither.
+fn pin(radius: f64, from: f64, to: f64, turns: &[([f64; 3], f64)]) -> Brep {
+    let mut pin = create_cylinder([0.0, 0.0, from], radius, to - from).unwrap();
+    for &(axis, angle_deg) in turns {
+        pin.rotate([0.0, 0.0, 0.0], axis, angle_deg).unwrap();
+    }
+    pin
+}
+
+const X: [f64; 3] = [1.0, 0.0, 0.0];
+const Y: [f64; 3] = [0.0, 1.0, 0.0];
+const Z: [f64; 3] = [0.0, 0.0, 1.0];
+
+/// A ball with a post on its side: a sphere's face with a hole that neither its seam nor a pole comes to.
+fn ball_with_a_post() -> Brep {
+    boolean_union(create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), pin(3.0, 0.0, 16.0, &[(X, -90.0)])).unwrap()
+}
+
+/// The post away from the seam: the middle of SMLib's domain of the ball lies in the hole.
+fn ball_with_a_post_behind() -> Brep {
+    boolean_union(create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), pin(3.0, 0.0, 16.0, &[(Y, -90.0)])).unwrap()
+}
+
+fn ball_with_a_post_turned() -> Brep {
+    let mut body = ball_with_a_post();
+    body.rotate([1.0, 2.0, 3.0], [0.3, -0.5, 0.8], 37.0).unwrap();
+    body
+}
+
+/// Posts both ways along x, y and z: two on the poles, one across the seam.
+fn ball_with_six_posts() -> Brep {
+    let ways: [&[([f64; 3], f64)]; 6] = [&[], &[(X, 180.0)], &[(X, 90.0)], &[(X, -90.0)], &[(Y, 90.0)], &[(Y, -90.0)]];
+    ways.iter().fold(create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), |body, turns| boolean_union(body, pin(3.0, 5.0, 14.0, turns)).unwrap())
+}
+
+/// A post across the seam, which is cut in two, and one beside it: of the two holes neither is the other's outer loop.
+fn ball_with_a_post_across_its_seam_and_one_beside() -> Brep {
+    let body = boolean_union(create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), pin(3.0, 0.0, 16.0, &[(Y, 90.0)])).unwrap();
+    boolean_union(body, pin(3.0, 0.0, 16.0, &[(X, 90.0)])).unwrap()
+}
+
+/// A post whose rim comes to the seam at one point.
+fn ball_with_a_post_touching_its_seam() -> Brep {
+    let beside = (3.0_f64 / 10.0).asin().to_degrees();
+    boolean_union(create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), pin(3.0, 0.0, 16.0, &[(Y, 90.0), (Z, beside)])).unwrap()
+}
+
+/// A blind hole from the side that stops short of the middle.
+fn ball_drilled_from_the_side() -> Brep {
+    boolean_difference(create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), pin(3.0, 4.0, 12.0, &[(X, -90.0)])).unwrap()
+}
+
+/// A hole too small for a direction the sphere is usually seen from to fall into, off the seam and on it.
+fn ball_with_a_small_hole(turns: &[([f64; 3], f64)]) -> Brep {
+    boolean_difference(create_sphere([0.0, 0.0, 0.0], 25.0).unwrap(), pin(0.5, 22.0, 28.0, turns)).unwrap()
+}
+
+/// A square one, whose sides lie off it: only all of them together have their middle in the hole.
+fn ball_with_a_small_square_hole() -> Brep {
+    let mut drill = create_box([-0.4, -0.4, 22.0], 0.8, 0.8, 6.0).unwrap();
+    drill.rotate([0.0, 0.0, 0.0], X, -67.0).unwrap();
+    drill.rotate([0.0, 0.0, 0.0], Z, 20.0).unwrap();
+    boolean_difference(create_sphere([0.0, 0.0, 0.0], 25.0).unwrap(), drill).unwrap()
+}
+
+/// Two small holes on the seam, which SMLib joins to one loop by the seam between them.
+fn ball_with_two_small_holes_on_its_seam() -> Brep {
+    boolean_difference(ball_with_a_small_hole(&[(Y, 70.0)]), pin(0.5, 22.0, 28.0, &[(Y, 110.0)])).unwrap()
+}
+
+/// A ball-shaped cavity in a box, open through a narrower drill: the sphere seen from inside.
+fn hollow_ball_in_a_box() -> Brep {
+    let cavity = boolean_union(create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), pin(4.0, 0.0, 20.0, &[(X, -90.0)])).unwrap();
+    boolean_difference(create_box([-15.0, -15.0, -15.0], 30.0, 30.0, 30.0).unwrap(), cavity).unwrap()
+}
+
 /// A sketch with a spline side swept straight: SMLib keeps that side as a general extrusion.
 fn swept_spline() -> Brep {
     let spline = create_curve_interp(&[[0.0, 0.0, 0.0], [8.0, 6.0, 0.0], [18.0, 2.0, 0.0], [24.0, 7.0, 0.0], [30.0, 0.0, 0.0]], 1).unwrap();
@@ -224,6 +301,18 @@ fn meshes_analytic_bodies_faithfully() {
         ("ball, turned", ball_turned),
         ("dome", dome()),
         ("ball drilled through", ball_drilled_through()),
+        ("ball with a post", ball_with_a_post()),
+        ("ball with a post behind", ball_with_a_post_behind()),
+        ("ball with a post, turned", ball_with_a_post_turned()),
+        ("ball with six posts", ball_with_six_posts()),
+        ("ball with a post across its seam and one beside", ball_with_a_post_across_its_seam_and_one_beside()),
+        ("ball with a post touching its seam", ball_with_a_post_touching_its_seam()),
+        ("ball drilled from the side", ball_drilled_from_the_side()),
+        ("ball with a small hole", ball_with_a_small_hole(&[(X, -67.0), (Z, 20.0)])),
+        ("ball with a small hole on its seam", ball_with_a_small_hole(&[(Y, 70.0)])),
+        ("ball with a small square hole", ball_with_a_small_square_hole()),
+        ("ball with two small holes on its seam", ball_with_two_small_holes_on_its_seam()),
+        ("hollow ball in a box", hollow_ball_in_a_box()),
         ("dimple", boolean_difference(create_box([0.0, 0.0, 0.0], 20.0, 20.0, 10.0).unwrap(), create_sphere([10.0, 10.0, 12.0], 5.0).unwrap()).unwrap()),
         ("rounded box", rounded_box()),
         ("rounded box, turned", turned),
@@ -384,9 +473,20 @@ fn leaves_other_bodies_to_smlib() {
     let hole = moved.faces().iter().find(|face| !face.surface().is_planar()).unwrap().handle();
     moved.replace_faces(&[hole], 0.0, [40.0, 0.0, 0.0]).unwrap();
     assert!(moved.tessellate_by_mesher(&quality(0.01, 15.0)).is_none());
+    // the same on a sphere, where what is outside depends on where it is seen from: a hole in a dome's side moved under
+    // its rim
+    let dome = boolean_difference(create_sphere([0.0, 0.0, 0.0], 10.0).unwrap(), create_box([-12.0, -12.0, -12.0], 24.0, 24.0, 12.0).unwrap()).unwrap();
+    let mut drill = pin(2.0, 4.0, 14.0, &[(X, -90.0)]);
+    drill.translate([0.0, 0.0, 5.0]).unwrap();
+    let mut sunk = boolean_difference(dome, drill).unwrap();
+    // the drill hole's wall and end
+    let is_of_the_hole = |face: &Face| !matches!(face.surface().analytic(), Some(Analytic::Sphere { .. })) && face.vertices().iter().all(|vertex| vertex.point().is_ok_and(|[_, _, z]| z > 0.5));
+    let hole: Vec<FaceHandle> = sunk.faces().iter().filter(|face| is_of_the_hole(face)).map(|face| face.handle()).collect();
+    sunk.replace_faces(&hole, 0.0, [0.0, 0.0, -7.5]).unwrap();
+    assert!(sunk.tessellate_by_mesher(&quality(0.01, 15.0)).is_none());
     // either way, tessellate gives a mesh
     assert!(!cylinder.tessellate(&quality(0.01, 15.0)).unwrap().stream().is_empty());
-    drop((cylinder, moved));
+    drop((cylinder, moved, sunk));
     thread::bury();
 }
 
@@ -458,6 +558,27 @@ fn meshes_evenly_where_coarse_faces_cross() {
     let even = ring.tessellate_by_mesher(&quality(0.03, 20.0)).unwrap();
     assert_eq!(mesh.points(), even.points());
     assert_eq!(mesh.stream(), even.stream());
+}
+
+/// A ball with a post, its end rounded: the ball and the post's side, which meet, are asked for finely, the rounding
+/// and the end are not.
+#[test]
+fn meshes_a_ball_with_a_post_to_chords_of_its_own() {
+    let mut body = ball_with_a_post();
+    let end = edges_where(&body, |start, end| start[1] > 15.9 && end[1] > 15.9);
+    body.fillet_edges(&end, 1.0, CrossSection::Circular, 1, 1.0).unwrap();
+    let (fine, coarse) = (0.005, 0.1);
+    // the ball and the post's side come to the junction
+    let is_beside_the_junction = |face: &Face| face.vertices().iter().any(|vertex| vertex.point().is_ok_and(|[x, y, z]| (x.hypot(z) - 3.0).abs() < 1e-3 && (y - 91.0_f64.sqrt()).abs() < 1e-3));
+    let beside: Vec<bool> = body.faces().iter().map(is_beside_the_junction).collect();
+    assert_eq!(beside.iter().filter(|&&is_beside| is_beside).count(), 2);
+    let choose = |near: f64, others: f64| -> Vec<f64> { beside.iter().map(|&is_beside| if is_beside { near } else { others }).collect() };
+    let mesh = body.tessellate_by_face(&quality(fine, 30.0), &choose(fine, coarse)).unwrap();
+    assert_mesh_faithful("a ball with a post", &body, &mesh, &choose(fine, coarse), &choose(2e-2, 5e-2), 0.0);
+
+    let fine_all_over = body.tessellate_by_mesher(&quality(fine, 30.0)).expect("the mesher left it to SMLib");
+    let count = |mesh: &Mesh| mesh.face_ids().iter().filter(|&&face| !beside[face as usize]).count();
+    assert!(2 * count(&mesh) < count(&fine_all_over), "{} of {}", count(&mesh), count(&fine_all_over));
 }
 
 /// A chord for each face, no more and no less.

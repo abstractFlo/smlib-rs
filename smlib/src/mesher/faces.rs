@@ -787,8 +787,7 @@ fn sense(face: &Face, shape: &Chart) -> Option<f64> {
     let (u, v) = (0.5 * (low[0] + high[0]), 0.5 * (low[1] + high[1]));
     let centre = face.point_at_uv(u, v).ok()?;
     let outward = analytic::normalized(face.outward_normal_at_uv(u, v).ok()?);
-    let own = shape.parameters_of_surface_uv(centre, [u, v])?;
-    let agreement = dot(shape.normal(own[0], own[1]), outward);
+    let agreement = dot(shape.normal_at_surface_uv(centre, [u, v]), outward);
     (agreement.abs() >= 0.5).then(|| agreement.signum())
 }
 
