@@ -29,7 +29,8 @@ mod mesher;
 
 pub use analytic::{Analytic, Frame};
 use contexts::Contexts;
-pub use mesher::MeshMemory;
+use mesher::Chords;
+pub use mesher::{MeshMemory, Nearness};
 use smlib_sys as ffi;
 
 use std::collections::{HashMap, HashSet};
@@ -581,7 +582,7 @@ impl Brep {
     }
 
     fn tessellate_remembering(&self, quality: &Tessellation, memory: Option<&mut MeshMemory>) -> Result<Mesh> {
-        match mesher::tessellate(self, quality, None, memory)? {
+        match mesher::tessellate(self, quality, Chords::Same, memory)? {
             Some(arrays) => Ok(Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 }),
             None => self.tessellate_by_kernel(quality),
         }
@@ -597,7 +598,19 @@ impl Brep {
         if chords.len() != face_count {
             return Err(Error::new(format!("{} chords for {face_count} faces", chords.len())));
         }
-        match mesher::tessellate(self, quality, Some(chords), None)? {
+        match mesher::tessellate(self, quality, Chords::ByFace(chords), None)? {
+            Some(arrays) => Ok(Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 }),
+            None => self.tessellate(quality),
+        }
+    }
+
+    /// As [`Brep::tessellate`], but as close to the body as `quality.chord` only near some places: the chord of each
+    /// stretch of an edge and of each triangle follows from where it lies (see [`Nearness`]), so that a long face
+    /// with a place at one end has far fewer triangles towards the other. The mesh is closed all the same. None of
+    /// it is finer than `quality.chord`; the angles are the same everywhere. A body that this crate's own mesher
+    /// does not cover so is meshed as [`Brep::tessellate`] does it, at `quality.chord` all over.
+    pub fn tessellate_near(&self, quality: &Tessellation, nearness: &Nearness) -> Result<Mesh> {
+        match mesher::tessellate(self, quality, Chords::Near(nearness), None)? {
             Some(arrays) => Ok(Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 }),
             None => self.tessellate(quality),
         }
@@ -605,7 +618,7 @@ impl Brep {
 
     /// The body's mesh from this crate's own mesher alone: None for a body it does not cover.
     pub fn tessellate_by_mesher(&self, quality: &Tessellation) -> Option<Mesh> {
-        mesher::tessellate(self, quality, None, None).ok().flatten().map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
+        mesher::tessellate(self, quality, Chords::Same, None).ok().flatten().map(|arrays| Mesh { storage: MeshStorage::Own(arrays), failed_faces: 0 })
     }
 
     /// The body's mesh from SMLib's tessellator, whatever its faces.

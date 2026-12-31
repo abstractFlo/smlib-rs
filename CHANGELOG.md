@@ -10,6 +10,18 @@ NVIDIA's its SMLib is based on.
 
 ### Added
 
+- `Brep::tessellate_near` and `Nearness`: a mesh that is as close to the body as the quality's chord
+  only near given places (boxes). The chord of each stretch of an edge and of each triangle follows
+  from the gap between its box and the nearest place: `share * (gap - margin)`, no less than the
+  quality's chord and no more than `widest`. So a tall wall with a place at its foot is fine at the
+  foot and coarse above it; `Brep::tessellate_by_face` gives such a wall one chord. The mesh is
+  closed all the same. A body that the crate's own mesher does not cover is meshed as
+  `Brep::tessellate` does it, at the quality's chord all over. Measured on one machine at a chord of
+  0.005 mm and 20°, `share` 0.25, `widest` 20 chords: a hollowed, twisted vase of 77 faces with
+  places at the floor inside, 106482 → 16184 triangles and 148 → 43 ms (medians of 7) against
+  `tessellate_by_face` with the same law face by face. Its triangles are thinner than an even
+  mesh's.
+
 - `Brep::tessellate_with` and `MeshMemory`: the crate's own mesher remembers, from one body to the
   next, what did not change. Keep one `MeshMemory::with_limit(bytes)` and mesh every body with it:
   after a change somewhere, only the faces that changed are triangulated again, and the edges and

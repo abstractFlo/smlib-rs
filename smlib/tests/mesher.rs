@@ -862,3 +862,88 @@ fn a_memory_may_go_to_another_thread() {
     fn may_be_sent<Sent: Send>() {}
     may_be_sent::<MeshMemory>();
 }
+
+const CHORD: f64 = 0.01;
+const WIDEST: f64 = 20.0 * CHORD;
+
+/// What `tessellate_near` is asked for in these tests.
+fn nearness(places: Vec<Bounds>) -> Nearness {
+    Nearness { places, share: 0.25, margin: 4.0 * CHORD, widest: WIDEST }
+}
+
+/// The chord that the law allows at a point of the mesh.
+fn allowed_at(nearness: &Nearness, point: [f64; 3]) -> f64 {
+    let distance = |(low, high): &Bounds| (0..3).map(|axis| (low[axis] - point[axis]).max(point[axis] - high[axis]).max(0.0).powi(2)).sum::<f64>().sqrt();
+    let gap = nearness.places.iter().map(distance).fold(f64::INFINITY, f64::min);
+    (nearness.share * (gap - nearness.margin)).clamp(CHORD, nearness.widest)
+}
+
+/// The furthest a point of the mesh lies off its face, as a share of what is allowed where it lies. Looked at are
+/// the corners of each `every`th triangle, the middles of its sides and three points inside.
+fn worst_share(body: &Brep, mesh: &Mesh, every: usize, allowed: impl Fn([f64; 3]) -> f64) -> f64 {
+    let faces = body.faces();
+    let point = |index: i32| [0, 1, 2].map(|axis| mesh.points()[3 * index as usize + axis] as f64);
+    let mut seen = std::collections::HashSet::new();
+    let mut worst: f64 = 0.0;
+    for (corners, &face) in mesh.stream().chunks(4).zip(mesh.face_ids()).step_by(every) {
+        let [a, b, c] = [point(corners[1]), point(corners[2]), point(corners[3])];
+        for first in 0..=4 {
+            for second in 0..=4 - first {
+                let weights = [first, second, 4 - first - second].map(|quarters| quarters as f64 / 4.0);
+                let at = [0, 1, 2].map(|axis| weights[0] * a[axis] + weights[1] * b[axis] + weights[2] * c[axis]);
+                if seen.insert((face, at.map(f64::to_bits))) {
+                    let off = faces[face as usize].closest_point(at).unwrap().1;
+                    worst = worst.max(off / allowed(at));
+                }
+            }
+        }
+    }
+    worst
+}
+
+#[test]
+fn keeps_the_chord_of_each_place() {
+    let around = |middle: [f64; 3], reach: f64| (middle.map(|value| value - reach), middle.map(|value| value + reach));
+    // the vase of `flutes_vase` with few flutes: SMLib's closest point on such walls takes long
+    let solid = twisted_flutes(7, 45.0);
+    let top = solid.faces().iter().find(|face| face.surface().is_planar() && face.bounding_box(true).unwrap().0[2] > 59.0).unwrap().handle();
+    let vase = solid.shell(-2.0, true, true, true, &[top]).unwrap();
+    let floor = vase.faces().into_iter().find(|face| face.surface().is_planar() && (face.bounding_box(true).unwrap().0[2] - 2.0).abs() < 0.1).unwrap();
+    let floor_edges: Vec<Bounds> = floor.edges().iter().map(|edge| edge.bounding_box(true).unwrap()).map(|(low, high)| (low.map(|value| value - 1.0), high.map(|value| value + 1.0))).collect();
+    let flutes = twisted_flutes(7, 45.0);
+    let wall = flutes.faces().into_iter().find(|face| !face.surface().is_planar()).unwrap();
+    let (low, high) = wall.uv_domain();
+    let on_the_wall = wall.point_at_uv(0.37 * low[0] + 0.63 * high[0], 0.5 * (low[1] + high[1])).unwrap();
+    let cases: [(&str, Brep, Vec<Bounds>); 9] = [
+        ("a vase at its floor", vase, floor_edges),
+        ("a ball with a post", ball_with_a_post(), vec![around([3.0, 9.5, 0.0], 0.5)]),
+        ("a plate at one hole", perforated_plate(&[[10.0, 10.0], [30.0, 20.0], [50.0, 30.0]], 0.0), vec![around([12.0, 10.0, 5.0], 0.5)]),
+        ("a torus", create_torus([0.0; 3], 20.0, 5.0).unwrap(), vec![around([25.0, 0.0, 0.0], 1.0)]),
+        ("a cylinder at its foot", create_cylinder([0.0; 3], 10.0, 40.0).unwrap(), vec![around([0.0, 10.0, 0.0], 0.5)]),
+        // on the cut between the halves of a whole sphere, which refinement does not split
+        ("a ball", create_sphere([0.0; 3], 10.0).unwrap(), vec![around([-10.0, 0.0, 0.0], 0.5)]),
+        ("flutes at one wall", flutes, vec![around(on_the_wall, 0.5)]),
+        ("a dome from outside", dome(), vec![around([0.0, 0.0, 5.3], 0.1)]),
+        ("a dome without a place", dome(), Vec::new()),
+    ];
+    let quality = quality(CHORD, 20.0);
+    for (name, body, places) in cases {
+        let has_places = !places.is_empty();
+        let nearness = nearness(places);
+        let near = body.tessellate_near(&quality, &nearness).unwrap();
+        let count = body.face_count();
+        assert_mesh_faithful(name, &body, &near, &vec![WIDEST; count], &vec![0.1; count], 0.0);
+        let even = body.tessellate(&quality).unwrap();
+        // a part of the even mesh's triangles tells what it reaches; all of the new one's are looked at
+        let reached = worst_share(&body, &even, even.face_ids().len() / 2000 + 1, |_| CHORD);
+        let worst = worst_share(&body, &near, 1, |at| allowed_at(&nearness, at));
+        println!("{name}: {} triangles, evenly {}; worst {worst:.3} of the allowed, evenly {reached:.3}", near.face_ids().len(), even.face_ids().len());
+        assert!(near.face_ids().len() < even.face_ids().len(), "{name}: no coarser anywhere");
+        // no further off, for what it is allowed there, than the even mesh of the finest chord is off for its own
+        assert!(worst <= reached.max(1.01), "{name}: {worst} of what is allowed, {reached} evenly");
+        if !has_places {
+            let widest = body.tessellate_by_face(&quality, &vec![WIDEST; count]).unwrap();
+            assert!(near.points() == widest.points() && near.stream() == widest.stream(), "{name}: not the widest chord everywhere");
+        }
+    }
+}

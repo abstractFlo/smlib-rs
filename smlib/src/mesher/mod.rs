@@ -5,7 +5,8 @@
 //! surface (chart.rs, loops.rs) and triangulated there, constrained Delaunay, then refined where a
 //! triangle strays further from the surface than the chord or bends more than the angle
 //! (faces.rs). What the body has at several places is worked out once (repeats.rs), and what a caller's memory
-//! has from bodies before is not worked out again (memory.rs). A body it does not cover (loops that do not
+//! has from bodies before is not worked out again (memory.rs). The chord can be one for the body, one for
+//! each face, or follow from where each piece lies (near.rs). A body it does not cover (loops that do not
 //! bound a face as expected, triangles bounded in length or shape) gives None and goes to SMLib's tessellator.
 
 mod chart;
@@ -13,13 +14,16 @@ mod edges;
 mod faces;
 mod loops;
 mod memory;
+mod near;
 mod outline;
 mod repeats;
 
-use crate::{Brep, Edge, Error, Face, Point, Result, Tessellation, Vertex};
+use crate::{Bounds, Brep, Edge, Error, Face, Point, Result, Tessellation, Vertex};
 use chart::Chart;
 pub use memory::MeshMemory;
 use memory::Recall;
+use near::Grade;
+pub use near::Nearness;
 use repeats::Repeats;
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -41,6 +45,16 @@ pub(crate) struct MeshArrays {
     pub remembered_faces: usize,
 }
 
+/// Which chord the mesh keeps to where.
+pub(crate) enum Chords<'a> {
+    /// the quality's everywhere
+    Same,
+    /// one for each face, none finer than the quality's
+    ByFace(&'a [f64]),
+    /// by the place of each piece
+    Near(&'a Nearness),
+}
+
 /// The tolerances asked for, angles in radians. The chord of a face can be a wider one of its own.
 #[derive(Clone, Copy)]
 struct Limits {
@@ -50,6 +64,8 @@ struct Limits {
     /// an edge's stretch or a triangle shorter than this is no longer split for how much it bends:
     /// at a cusp, or at the tip of a face, that stays the same however small the piece
     shortest_bent: f64,
+    /// samples closer than this would be one point of the mesh, which holds them as f32
+    told_apart: f64,
 }
 
 impl Limits {
@@ -58,14 +74,19 @@ impl Limits {
         for vertex in body.vertices() {
             furthest = vertex.point().ok()?.iter().fold(furthest, |most, coordinate| most.max(coordinate.abs()));
         }
-        // the mesh holds its points as f32: samples closer than that tells apart would be one point
         let told_apart = 4.0 * f64::from(f32::EPSILON) * furthest;
         Some(Limits {
             chord: quality.chord,
             curve_angle: quality.curve_angle_deg.to_radians(),
             surface_angle: quality.surface_angle_deg.to_radians(),
             shortest_bent: told_apart.max(1e-3 * quality.chord),
+            told_apart,
         })
+    }
+
+    /// The limits for another chord, where that changes what counts as short too.
+    fn with_chord(&self, chord: f64) -> Limits {
+        Limits { chord, shortest_bent: self.told_apart.max(1e-3 * chord), ..*self }
     }
 }
 
@@ -76,7 +97,11 @@ struct FaceNeeds<'body> {
     face: Face<'body>,
     chart: Chart<'body>,
     steps: [Option<f64>; 2],
+    /// the v range of its corners, which the steps follow from
+    heights: [f64; 2],
+    /// its finest, where the chord follows from the place
     limits: Limits,
+    grade: Option<&'body Grade>,
 }
 
 /// None, and with SMLIB_MESHER_TRACE set why on stderr: for finding what the mesher does not cover yet.
@@ -87,10 +112,10 @@ fn trace<T>(why: &str) -> Option<T> {
     None
 }
 
-/// The mesh of the body, or None where this mesher does not cover it. `chords`: how far the mesh of each
-/// face may stray from it, where that is not the same for all; no less than the quality's. An error where SMLib
-/// would not cover it either, for want of memory. `memory`: what was worked out for bodies before, to take from and add to.
-pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, memory: Option<&mut MeshMemory>) -> Result<Option<MeshArrays>> {
+/// The mesh of the body, or None where this mesher does not cover it. `chords`: how far the mesh may stray from
+/// it where. An error where SMLib would not cover it either, for want of memory. `memory`: what was worked out for
+/// bodies before, to take from and add to.
+pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Chords, memory: Option<&mut MeshMemory>) -> Result<Option<MeshArrays>> {
     let mut asked = 0;
     let mesh = mesh_faces(body, quality, chords, memory, &mut asked);
     if mesh.is_none() && asked > MOST_POINTS_FOR_SMLIB {
@@ -100,28 +125,50 @@ pub(crate) fn tessellate(body: &Brep, quality: &Tessellation, chords: Option<&[f
 }
 
 /// `asked`: how many points the last face that was looked at needs.
-fn mesh_faces(body: &Brep, quality: &Tessellation, chords: Option<&[f64]>, memory: Option<&mut MeshMemory>, asked: &mut usize) -> Option<MeshArrays> {
+fn mesh_faces(body: &Brep, quality: &Tessellation, chords: Chords, memory: Option<&mut MeshMemory>, asked: &mut usize) -> Option<MeshArrays> {
     // triangles of a bounded length or shape (textures) stay SMLib's, whose they have been
     if !(quality.chord > 0.0 && quality.curve_angle_deg > 0.0 && quality.surface_angle_deg > 0.0) || quality.max_aspect != 0.0 || quality.max_edge != 0.0 {
         return None;
     }
     let limits = Limits::new(body, quality)?;
     let faces = body.faces();
+    // by place only: each face's box, and how the chord changes over it
+    let mut grades: Vec<(Grade, Bounds)> = Vec::new();
+    if let Chords::Near(nearness) = chords {
+        for face in &faces {
+            let bounds = face.bounding_box(false).ok()?;
+            grades.push((Grade::new(nearness, &bounds), bounds));
+        }
+    }
     let mut repeats = Repeats::new();
     let mut recall = Recall::new(memory);
     let mut needs: HashMap<Face, FaceNeeds> = HashMap::with_capacity(faces.len());
     for (index, face) in faces.iter().enumerate() {
-        let chord = chords.map_or(limits.chord, |chords| chords[index].max(limits.chord));
-        needs.insert(*face, face_needs(face, &Limits { chord, ..limits }, &mut repeats, &mut recall)?);
+        let (face_limits, grade) = match chords {
+            Chords::Same => (limits, None),
+            Chords::ByFace(chords) => (Limits { chord: chords[index].max(limits.chord), ..limits }, None),
+            Chords::Near(_) => {
+                let (grade, (low, high)) = &grades[index];
+                (near::limits_at(Some(grade), &limits, &[*low, *high]), Some(grade))
+            }
+        };
+        needs.insert(*face, face_needs(face, &face_limits, grade, &mut repeats, &mut recall)?);
     }
     let mut points: Vec<Point> = Vec::new();
     let mut vertex_indices: HashMap<Vertex, u32> = HashMap::new();
     let mut samples: HashMap<Edge, edges::EdgeSamples> = HashMap::new();
     for edge in body.edges() {
         let around: Vec<FaceNeeds> = edge.faces().iter().filter_map(|face| needs.get(face).copied()).collect();
-        // both faces have its samples, so they are as fine as the finer one asks for
-        let finest = around.iter().map(|needs| needs.limits).min_by(|first, second| first.chord.total_cmp(&second.chord)).unwrap_or(limits);
-        let sampled = edges::sample_edge(&edge, &finest, &around, &mut repeats, &mut recall, &mut points, &mut vertex_indices)?;
+        let (finest, grade) = match chords {
+            Chords::Near(nearness) => {
+                let (low, high) = edge.bounding_box(false).ok()?;
+                let grade = Grade::new(nearness, &(low, high));
+                (near::limits_at(Some(&grade), &limits, &[low, high]), Some(grade))
+            }
+            // both faces have its samples, so they are as fine as the finer one asks for
+            _ => (around.iter().map(|needs| needs.limits).min_by(|first, second| first.chord.total_cmp(&second.chord)).unwrap_or(limits), None),
+        };
+        let sampled = edges::sample_edge(&edge, &finest, grade.as_ref(), &around, &mut repeats, &mut recall, &mut points, &mut vertex_indices)?;
         samples.insert(edge, sampled);
     }
     let boundary_points = points.len();
@@ -173,7 +220,7 @@ fn cancel_opposites(mesh: &mut MeshArrays, boundary_points: usize) {
 }
 
 /// A face's chart and its steps, its v range told by its corners.
-fn face_needs<'body>(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<'body>, recall: &mut Recall<'body, '_>) -> Option<FaceNeeds<'body>> {
+fn face_needs<'body>(face: &Face<'body>, limits: &Limits, grade: Option<&'body Grade>, repeats: &mut Repeats<'body>, recall: &mut Recall<'body, '_>) -> Option<FaceNeeds<'body>> {
     let chart = Chart::for_face(face, limits, repeats, recall)?;
     let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
     for vertex in face.vertices() {
@@ -185,7 +232,7 @@ fn face_needs<'body>(face: &Face<'body>, limits: &Limits, repeats: &mut Repeats<
     if low > high {
         (low, high) = (0.0, 0.0);
     }
-    Some(FaceNeeds { face: *face, chart, steps: chart.steps(limits, low, high), limits: *limits })
+    Some(FaceNeeds { face: *face, chart, steps: chart.steps(limits, low, high), heights: [low, high], limits: *limits, grade })
 }
 
 /// The step in angle along a circle of `radius` that keeps the chord and the angle.

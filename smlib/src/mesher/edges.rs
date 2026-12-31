@@ -4,6 +4,7 @@
 
 use super::chart::{Chart, Side};
 use super::memory::Recall;
+use super::near::{limits_at, Grade};
 use super::repeats::{Between, Repeats};
 use super::{FaceNeeds, Limits};
 use crate::analytic::{cross, dot, length, subtract};
@@ -56,7 +57,11 @@ pub(super) fn needs_split(start: Point, middle: Point, end: Point, limits: &Limi
     if first > 0.0 && second > 0.0 && 2.0 * (dot(to_middle, after) / (first * second)).clamp(-1.0, 1.0).acos() > limits.curve_angle {
         return true;
     }
-    around.iter().any(|needs| needs.chart.too_far_apart(start, end, needs.steps, limits.chord))
+    around.iter().any(|needs| {
+        // where the chord follows from the place, the face's steps follow from that of this stretch
+        let steps = if needs.grade.is_some() { needs.chart.steps(limits, needs.heights[0], needs.heights[1]) } else { needs.steps };
+        needs.chart.too_far_apart(start, end, steps, limits.chord)
+    })
 }
 
 /// Where a sample of an edge lies in each of its faces: the parameters there and the surface's unit
@@ -69,6 +74,7 @@ struct EdgeWalk<'walk, 'body> {
     edge: &'walk Edge<'body>,
     range: (f64, f64),
     limits: &'walk Limits,
+    grade: Option<&'walk Grade>,
     around: &'walk [FaceNeeds<'body>],
     /// the side of each face's domain that the edge runs along
     sides: Vec<Option<Side>>,
@@ -76,6 +82,15 @@ struct EdgeWalk<'walk, 'body> {
 }
 
 impl EdgeWalk<'_, '_> {
+    /// The limits for a stretch of the edge.
+    fn limits_for(&self, start: Point, middle: Point, end: Point) -> Limits {
+        limits_at(self.grade, self.limits, &[start, middle, end])
+    }
+
+    fn needs_split(&self, start: Point, middle: Point, end: Point) -> bool {
+        needs_split(start, middle, end, &self.limits_for(start, middle, end), self.around)
+    }
+
     /// How far along the edge a parameter is, from 0 to 1.
     fn share_of(&self, parameter: f64) -> f64 {
         (parameter - self.range.0) / (self.range.1 - self.range.0)
@@ -105,7 +120,8 @@ impl EdgeWalk<'_, '_> {
     /// Whether a free-form face's normal turns by more than the surface angle from `start` over
     /// `middle` to `end`: its triangles along the edge could not keep to the angle.
     fn free_face_turns(&self, start: (f64, Point), middle: (f64, Point), end: (f64, Point)) -> bool {
-        if !self.around.iter().any(|needs| needs.chart.normal_follows_parameters()) || is_too_short_to_bend(start.1, middle.1, end.1, self.limits) {
+        let stretch = self.limits_for(start.1, middle.1, end.1);
+        if !self.around.iter().any(|needs| needs.chart.normal_follows_parameters()) || is_too_short_to_bend(start.1, middle.1, end.1, &stretch) {
             return false;
         }
         let turns = |first: &FaceSpots, second: &FaceSpots| {
@@ -128,18 +144,19 @@ impl EdgeWalk<'_, '_> {
             Some((parameter, self.edge.point_at(parameter).ok()?))
         };
         let middle = at(0.5)?;
-        let mut split = needs_split(start.1, middle.1, end.1, self.limits, self.around) || self.free_face_turns(start, middle, end);
+        let mut split = self.needs_split(start.1, middle.1, end.1) || self.free_face_turns(start, middle, end);
         if !split && depth == 0 {
             // a curve that swings to both sides of its chord shows it only at its quarters
             let (quarter, three_quarters) = (at(0.25)?, at(0.75)?);
-            split = needs_split(start.1, quarter.1, middle.1, self.limits, self.around) || needs_split(middle.1, three_quarters.1, end.1, self.limits, self.around);
+            split = self.needs_split(start.1, quarter.1, middle.1) || self.needs_split(middle.1, three_quarters.1, end.1);
         }
         let is_beside_free_form = || self.around.iter().any(|needs| matches!(needs.chart, Chart::Free(_)));
-        if !split && is_beside_free_form() && !is_too_short_to_bend(start.1, middle.1, end.1, self.limits) {
+        let stretch = self.limits_for(start.1, middle.1, end.1);
+        if !split && is_beside_free_form() && !is_too_short_to_bend(start.1, middle.1, end.1, &stretch) {
             // where a curve bends more towards one end, it strays most from its chord off its middle;
             // the lines and circles between planes and rounds do not
             for share in OFF_MIDDLE {
-                split |= distance_from_chord(at(share)?.1, start.1, end.1) > self.limits.chord;
+                split |= distance_from_chord(at(share)?.1, start.1, end.1) > stretch.chord;
             }
         }
         if depth < DEPTH && split {
@@ -168,6 +185,7 @@ fn vertex_index<'body>(vertex: Vertex<'body>, points: &mut Vec<Point>, vertex_in
 pub(super) fn sample_edge<'body>(
     edge: &Edge<'body>,
     limits: &Limits,
+    grade: Option<&Grade>,
     around: &[FaceNeeds<'body>],
     repeats: &mut Repeats,
     recall: &mut Recall<'body, '_>,
@@ -194,8 +212,9 @@ pub(super) fn sample_edge<'body>(
         }
     }
     let ends = [(first, first_point), (last, last_point)];
-    let sample = || sample_between(edge, limits, around, ends, start == end);
-    let between = repeats.between_ends(edge, around, || recall.between_ends(edge, limits, around, ends, start == end, sample))?;
+    let sample = || sample_between(edge, limits, grade, around, ends, start == end);
+    // equal edges are sampled alike only where the chord is one for all of each
+    let between = if grade.is_some_and(|grade| !grade.is_even()) { sample()? } else { repeats.between_ends(edge, around, || recall.between_ends(edge, limits, around, ends, start == end, sample))? };
     let mut indices = Vec::with_capacity(between.points.len() + 2);
     indices.push(vertex_index(first_vertex, points, vertex_indices)?);
     for point in between.points {
@@ -208,7 +227,7 @@ pub(super) fn sample_edge<'body>(
 }
 
 /// The samples of an edge between its ends, each given with its parameter.
-fn sample_between(edge: &Edge, limits: &Limits, around: &[FaceNeeds], [start, end]: [(f64, Point); 2], is_closed: bool) -> Option<Between> {
+fn sample_between(edge: &Edge, limits: &Limits, grade: Option<&Grade>, around: &[FaceNeeds], [start, end]: [(f64, Point); 2], is_closed: bool) -> Option<Between> {
     let (first, last) = (start.0, end.0);
     let mut corners = vec![start];
     if is_closed {
@@ -220,7 +239,7 @@ fn sample_between(edge: &Edge, limits: &Limits, around: &[FaceNeeds], [start, en
     }
     corners.push(end);
     let sides = around.iter().map(|needs| needs.chart.side_along(edge, limits)).collect();
-    let walk = EdgeWalk { edge, range: (first, last), limits, around, sides, free_normals: RefCell::new(HashMap::new()) };
+    let walk = EdgeWalk { edge, range: (first, last), limits, grade, around, sides, free_normals: RefCell::new(HashMap::new()) };
     let mut samples = vec![corners[0]];
     for pair in corners.windows(2) {
         walk.refine(pair[0], pair[1], 0, &mut samples)?;

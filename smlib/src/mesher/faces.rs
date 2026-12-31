@@ -7,9 +7,10 @@ use super::chart::Chart;
 use super::edges::{self, EdgeSamples};
 use super::loops::{self, Boundary};
 use super::memory::{MeshedFace, Recall};
+use super::near::{limits_at, Grade};
 use super::outline::{Outline, Segment};
 use super::repeats::{face_form, Repeats};
-use super::{trace, FaceNeeds, Limits, MeshArrays};
+use super::{angle_step, trace, FaceNeeds, Limits, MeshArrays};
 use crate::analytic::{self, dot, Frame};
 use crate::{Edge, Face, Point, Vector};
 use spade::handles::{FixedFaceHandle, FixedVertexHandle, InnerTag};
@@ -231,7 +232,8 @@ pub(super) fn mesh_face<'body>(
     let loops = loops::points_around(face, samples)?;
     let around: Vec<u32> = loops.iter().flatten().map(|&(global, _)| global).collect();
     *asked = around.len();
-    let form = face_form(shape, limits.chord, &loops, &around, points);
+    // equal faces are meshed alike only where the chord is one for all of each
+    let form = if needs.grade.is_some_and(|grade| !grade.is_even()) { None } else { face_form(shape, limits.chord, &loops, &around, points) };
     if let Some((known, place)) = form.as_ref().and_then(|(form, place)| Some((repeats.find_face(form)?, place))) {
         let (globals, normals, triangles) = known.put_at(place, &around, points);
         write_out(&globals, &normals, triangles, sense, face_id, mesh);
@@ -248,9 +250,13 @@ pub(super) fn mesh_face<'body>(
         return Some(());
     }
     let first_inside = points.len();
-    let boundary = loops::boundary(needs, &loops, limits, points)?;
+    // where the chord follows from the place, the seeds are laid out for the widest one, and refinement does the
+    // rest near the places
+    let seeding = needs.grade.map_or(*limits, |grade| grade.widest(limits));
+    let seeded = FaceNeeds { steps: shape.steps(&seeding, needs.heights[0], needs.heights[1]), ..*needs };
+    let boundary = loops::boundary(&seeded, &loops, limits, points)?;
     let (low, high) = (boundary.low, boundary.high);
-    let steps = shape.steps(limits, low[1], high[1]);
+    let steps = shape.steps(&seeding, low[1], high[1]);
     let scales = if let Some(lengths) = shape.lengths() {
         match steps {
             // a free-form surface that bends both ways: one step across in each direction, so the
@@ -275,8 +281,8 @@ pub(super) fn mesh_face<'body>(
         return None;
     }
     let mut face_mesh = FaceMesh::new(*shape, scales);
-    constrain_boundary(&mut face_mesh, shape, limits, &boundary, points)?;
-    let triangles = finish(&mut face_mesh, steps, low, high, limits, points, asked)?;
+    constrain_boundary(&mut face_mesh, shape, limits, needs.grade, &boundary, points)?;
+    let triangles = finish(&mut face_mesh, steps, low, high, &seeding, limits, needs.grade, points, asked)?;
     write_out(&face_mesh.globals, &face_mesh.normals, &triangles, sense, face_id, mesh);
     if let Some(key) = key {
         recall.keep_face(key, MeshedFace::new(&around, first_inside, points, &face_mesh.globals, &face_mesh.normals, &triangles));
@@ -288,15 +294,27 @@ pub(super) fn mesh_face<'body>(
 }
 
 /// The face meshed from its boundary on: seeded, triangulated and refined. Gives its triangles inside
-/// its loops by their corners' local indices, going round as the parameters do.
-fn finish(face_mesh: &mut FaceMesh, steps: [Option<f64>; 2], low: [f64; 2], high: [f64; 2], limits: &Limits, points: &mut Vec<Point>, asked: &mut usize) -> Option<Vec<[usize; 3]>> {
+/// its loops by their corners' local indices, going round as the parameters do. `seeding`: the limits the
+/// seeds are laid out for; `limits` with `grade`: those the triangles keep to.
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    face_mesh: &mut FaceMesh,
+    steps: [Option<f64>; 2],
+    low: [f64; 2],
+    high: [f64; 2],
+    seeding: &Limits,
+    limits: &Limits,
+    grade: Option<&Grade>,
+    points: &mut Vec<Point>,
+    asked: &mut usize,
+) -> Option<Vec<[usize; 3]>> {
     let shape = face_mesh.chart;
-    seed(face_mesh, &shape, steps, low, high, limits, points, asked)?;
+    seed(face_mesh, &shape, steps, low, high, seeding, points, asked)?;
     face_mesh.triangulate()?;
-    refine(face_mesh, &shape, limits, points)?;
+    refine(face_mesh, &shape, limits, grade, points)?;
     let mut inside = inside_triangles(&face_mesh.cdt);
     leave_out_flaps_at_poles(face_mesh, &mut inside);
-    unfolded(face_mesh, &inside, &shape, limits, points)?;
+    unfolded(face_mesh, &inside, &shape, limits, grade, points)?;
     let triangles = face_mesh.cdt.inner_faces().filter(|triangle| inside[triangle.fix().index()]);
     Some(triangles.map(|triangle| triangle.vertices().map(|vertex| vertex.data().local)).collect())
 }
@@ -309,7 +327,9 @@ fn mesh_whole_sphere(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &Has
     let Chart::Stereographic { frame, radius, .. } = needs.chart else {
         return None;
     };
-    let step = needs.steps[0]?;
+    let seeding = needs.grade.map_or(*limits, |grade| grade.widest(limits));
+    let steps = needs.chart.steps(&seeding, needs.heights[0], needs.heights[1]);
+    let step = steps[0]?;
     let centre = frame.origin;
     let mut seams = face.edges().into_iter().filter_map(|edge| samples.get(&edge)).filter(|sampled| sampled.indices.first() != sampled.indices.last());
     let (Some(seam), None) = (seams.next(), seams.next()) else {
@@ -336,11 +356,26 @@ fn mesh_whole_sphere(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &Has
         return trace("a whole sphere's seam is no half of a great circle");
     }
     let pieces = ((std::f64::consts::PI / step).ceil() as usize).max(2);
+    let angle_of = |piece: usize| std::f64::consts::PI * (1.0 + piece as f64 / pieces as f64);
+    let point_at = |angle: f64| {
+        let (sine, cosine) = angle.sin_cos();
+        analytic::combine(centre, &[(radius * cosine, first), (radius * sine, across)])
+    };
+    // the cut between the halves is boundary to both, which refinement leaves as it is: near a place it takes
+    // its points here
+    let mut angles = Vec::new();
+    for piece in 0..pieces {
+        if let Some(grade) = needs.grade.filter(|grade| !grade.is_even()) {
+            sample_arc(&point_at, radius, grade, limits, [angle_of(piece), angle_of(piece + 1)], 0, &mut angles);
+        }
+        angles.push(angle_of(piece + 1));
+    }
+    // the last is the seam's first point
+    angles.pop();
     let mut circle = seam.clone();
-    for piece in 1..pieces {
-        let (sine, cosine) = (std::f64::consts::PI * (1.0 + piece as f64 / pieces as f64)).sin_cos();
+    for angle in angles {
         circle.push(points.len() as u32);
-        points.push(analytic::combine(centre, &[(radius * cosine, first), (radius * sine, across)]));
+        points.push(point_at(angle));
     }
     circle.push(seam[0]);
     for side in [1.0, -1.0] {
@@ -350,20 +385,32 @@ fn mesh_whole_sphere(face: &Face, face_id: i32, needs: &FaceNeeds, samples: &Has
         let line: Vec<([f64; 2], u32)> = circle.iter().map(|&global| chart.parameters(points[global as usize]).map(|at| (at, global))).collect::<Option<_>>()?;
         face_mesh.constrain(&line)?;
         let sense = sense(face, &chart)?;
-        let triangles = finish(&mut face_mesh, needs.steps, [-1.0; 2], [1.0; 2], limits, points, asked)?;
+        let triangles = finish(&mut face_mesh, steps, [-1.0; 2], [1.0; 2], &seeding, limits, needs.grade, points, asked)?;
         write_out(&face_mesh.globals, &face_mesh.normals, &triangles, sense, face_id, mesh);
     }
     Some(())
 }
 
+/// The angles between two on a circle of `radius`, the ends left out, at which it needs points for the chord and
+/// the angle at each stretch.
+fn sample_arc(point_at: &impl Fn(f64) -> Point, radius: f64, grade: &Grade, limits: &Limits, [from, to]: [f64; 2], depth: u32, angles: &mut Vec<f64>) {
+    let middle = 0.5 * (from + to);
+    let stretch = limits_at(Some(grade), limits, &[point_at(from), point_at(middle), point_at(to)]);
+    if depth < CUT_DEPTH && to - from > angle_step(radius, &stretch) {
+        sample_arc(point_at, radius, grade, limits, [from, middle], depth + 1, angles);
+        angles.push(middle);
+        sample_arc(point_at, radius, grade, limits, [middle, to], depth + 1, angles);
+    }
+}
+
 /// The loops as constraints, and a band's cut twice, a turn apart, its points shared.
-fn constrain_boundary(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, boundary: &Boundary, points: &mut Vec<Point>) -> Option<()> {
+fn constrain_boundary(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, grade: Option<&Grade>, boundary: &Boundary, points: &mut Vec<Point>) -> Option<()> {
     for layout in &boundary.layouts {
         face_mesh.constrain(&layout.polyline())?;
     }
     if let Some(cut) = &boundary.cut {
         let mut along = Vec::new();
-        sample_cut(shape, limits, cut.start, cut.end, 0, &mut along);
+        sample_cut(shape, limits, grade, cut.start, cut.end, 0, &mut along);
         let mut line = vec![(cut.start, cut.start_global)];
         for at in along {
             line.push((at, points.len() as u32));
@@ -379,14 +426,14 @@ fn constrain_boundary(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, 
 
 /// Points along a straight line in parameters from `start` to `end`, the ends left out, as many as
 /// the chord and the angle ask for.
-fn sample_cut(shape: &Chart, limits: &Limits, start: [f64; 2], end: [f64; 2], depth: u32, samples: &mut Vec<[f64; 2]>) {
+fn sample_cut(shape: &Chart, limits: &Limits, grade: Option<&Grade>, start: [f64; 2], end: [f64; 2], depth: u32, samples: &mut Vec<[f64; 2]>) {
     let middle = [0.5 * (start[0] + end[0]), 0.5 * (start[1] + end[1])];
     let (first, centre, last) = (shape.point(start[0], start[1]), shape.point(middle[0], middle[1]), shape.point(end[0], end[1]));
     let normals_part = dot(shape.normal(start[0], start[1]), shape.normal(end[0], end[1])).clamp(-1.0, 1.0).acos() > limits.surface_angle;
-    if depth < CUT_DEPTH && (edges::needs_split(first, centre, last, limits, &[]) || normals_part) {
-        sample_cut(shape, limits, start, middle, depth + 1, samples);
+    if depth < CUT_DEPTH && (edges::needs_split(first, centre, last, &limits_at(grade, limits, &[first, centre, last]), &[]) || normals_part) {
+        sample_cut(shape, limits, grade, start, middle, depth + 1, samples);
         samples.push(middle);
-        sample_cut(shape, limits, middle, end, depth + 1, samples);
+        sample_cut(shape, limits, grade, middle, end, depth + 1, samples);
     }
 }
 
@@ -542,8 +589,9 @@ const FLAT_IN_PARAMETERS: f64 = 1e-9;
 
 /// Where to put a point into a triangle that strays from the surface by more than the chord or
 /// bends more than the angle; None when it fits. `constrained[i]` tells whether the side from
-/// corner i to corner i + 1 lies on the boundary, which keeps its points.
-fn split_point(shape: &Chart, limits: &Limits, triangle: &Triangle) -> Option<[f64; 2]> {
+/// corner i to corner i + 1 lies on the boundary, which keeps its points. `finest`: the finest chord of the
+/// face, which what a side keeps of its deviation is measured for.
+fn split_point(shape: &Chart, limits: &Limits, finest: f64, triangle: &Triangle) -> Option<[f64; 2]> {
     let Triangle { locals, corners, spots, normals, constrained, memos } = *triangle;
     let mut worst: Option<(f64, [f64; 2])> = None;
     // the longest side in space (squared), its middle in the parameters, whether it is the boundary
@@ -560,7 +608,7 @@ fn split_point(shape: &Chart, limits: &Limits, triangle: &Triangle) -> Option<[f
             continue;
         }
         let ends = (locals[first].min(locals[second]), locals[first].max(locals[second]));
-        let deviation = || shape.deviation(middle, [0, 1, 2].map(|axis| 0.5 * (spots[first][axis] + spots[second][axis])), limits.chord);
+        let deviation = || shape.deviation(middle, [0, 1, 2].map(|axis| 0.5 * (spots[first][axis] + spots[second][axis])), finest);
         // a free-form surface's deviation takes SMLib's evaluation, an analytic one's less than
         // looking it up
         let off = if matches!(shape, Chart::Free(_)) {
@@ -667,7 +715,7 @@ fn lands_on_a_corner(point: Point, spots: [Point; 3], limits: &Limits) -> bool {
 
 /// Points added where triangles stray or bend too much, round after round, until none do; None
 /// where some still do after the last round.
-fn refine(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, points: &mut Vec<Point>) -> Option<()> {
+fn refine(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, grade: Option<&Grade>, points: &mut Vec<Point>) -> Option<()> {
     if shape.is_flat() {
         return Some(());
     }
@@ -691,15 +739,16 @@ fn refine(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, points: &mut
             let sides = triangle.adjacent_edges();
             let constrained = sides.map(|side| side.as_undirected().data().is_constraint_edge());
             let normals = locals.map(|local| face_mesh.normals[local]);
-            let split = if folded(shape, limits, spots, normals) {
+            let here = limits_at(grade, limits, &spots);
+            let split = if folded(shape, &here, spots, normals) {
                 // a triangle across a tight bend may lie turned over only for being coarse, and
                 // comes right when split; one too small to split lies folded on the surface itself
-                let Some(at) = fold_split(corners, spots, constrained, limits) else {
+                let Some(at) = fold_split(corners, spots, constrained, &here) else {
                     return trace("a free-form face's mesh folds over");
                 };
                 Some(at)
             } else {
-                split_point(shape, limits, &Triangle { locals, corners, spots, normals, constrained, memos: sides.map(|side| [side.data(), side.rev().data()]) })
+                split_point(shape, &here, limits.chord, &Triangle { locals, corners, spots, normals, constrained, memos: sides.map(|side| [side.data(), side.rev().data()]) })
             };
             if let Some(at) = split {
                 let key = (at[0].to_bits(), at[1].to_bits());
@@ -709,7 +758,7 @@ fn refine(face_mesh: &mut FaceMesh, shape: &Chart, limits: &Limits, points: &mut
                 let (point, normal) = shape.point_and_normal(at[0], at[1]);
                 // a point that would fall onto a corner in space (on a pole's line, or creeping up
                 // on a line of points) cannot bring the triangle closer
-                if !lands_on_a_corner(point, spots, limits) {
+                if !lands_on_a_corner(point, spots, &here) {
                     seen.insert(key);
                     wanted.push((at, (point, normal), triangle.vertices()[0].fix()));
                 }
@@ -789,7 +838,7 @@ fn folded(shape: &Chart, limits: &Limits, spots: [Point; 3], normals: [Vector; 3
 
 /// None where a triangle lies folded over on the surface, its corners going round the other way
 /// in space than in the parameters: such a mesh is not handed out.
-fn unfolded(face_mesh: &FaceMesh, inside: &[bool], shape: &Chart, limits: &Limits, points: &[Point]) -> Option<()> {
+fn unfolded(face_mesh: &FaceMesh, inside: &[bool], shape: &Chart, limits: &Limits, grade: Option<&Grade>, points: &[Point]) -> Option<()> {
     if !shape.normal_follows_parameters() {
         return Some(());
     }
@@ -799,7 +848,8 @@ fn unfolded(face_mesh: &FaceMesh, inside: &[bool], shape: &Chart, limits: &Limit
         if globals[0] == globals[1] || globals[1] == globals[2] || globals[0] == globals[2] {
             continue;
         }
-        if folded(shape, limits, globals.map(|global| points[global as usize]), locals.map(|local| face_mesh.normals[local])) {
+        let spots = globals.map(|global| points[global as usize]);
+        if folded(shape, &limits_at(grade, limits, &spots), spots, locals.map(|local| face_mesh.normals[local])) {
             return trace("a free-form face's mesh folds over");
         }
     }
