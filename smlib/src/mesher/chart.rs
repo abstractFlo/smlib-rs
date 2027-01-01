@@ -566,6 +566,11 @@ impl<'body> Chart<'body> {
         }
     }
 
+    /// Whether a side of the domain shrinks to a point anywhere on this face.
+    pub(super) fn has_pole(&self) -> bool {
+        matches!(self, Chart::Free(free) if free.poles.iter().any(Option::is_some))
+    }
+
     /// How far u and v run before they come round again: 0 where they do not.
     pub(super) fn periods(&self) -> [f64; 2] {
         match self {

@@ -186,6 +186,15 @@ NVIDIA's its SMLib is based on.
 
 ### Fixed
 
+- The crate's own mesher handed out triangles that face the wrong way beside a side of a free-form
+  face that shrinks to a point, as SMLib's corner patches of a fillet have. Three points there lie
+  almost on one line across the round, and the triangle between them stands on the surface: up to a
+  fifth of the chord high on Linux, its normal against the surface's. Such a triangle and the one at
+  its longest side are now joined the other way; in a face with such a point, what that leaves tall
+  is split once, where the face gets better by it. Measured on a ball with a rounded box joined into
+  it at 129 meshes from 0.003 to 0.1 mm: the highest such triangle 0.21 → 0.0095 chords (on macOS
+  0.29 → 0.001), those higher than a thousandth of the chord 2429 → 169, with 22 triangles more among
+  3 million.
 - `sweep_along_planar_path` makes exact walls along the arcs of its path: planes, cylinders, cones and
   turned surfaces of a few control points, as `rotational_sweep` does, in place of approximations of up
   to hundreds of points along each bend. What follows on such a body is much faster, and a shell of a

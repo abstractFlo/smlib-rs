@@ -4,10 +4,11 @@
 //! its faces, so the mesh is closed (edges.rs); each face's loops are laid out in a chart of its
 //! surface (chart.rs, loops.rs) and triangulated there, constrained Delaunay, then refined where a
 //! triangle strays further from the surface than the chord or bends more than the angle
-//! (faces.rs). What the body has at several places is worked out once (repeats.rs), and what a caller's memory
-//! has from bodies before is not worked out again (memory.rs). The chord can be one for the body, one for
-//! each face, or follow from where each piece lies (near.rs). A body it does not cover (loops that do not
-//! bound a face as expected, triangles bounded in length or shape) gives None and goes to SMLib's tessellator.
+//! (faces.rs), and turned slivers are mended (slivers.rs). What the body has at several places is worked
+//! out once (repeats.rs), and what a caller's memory has from bodies before is not worked out again
+//! (memory.rs). The chord can be one for the body, one for each face, or follow from where each piece
+//! lies (near.rs). A body it does not cover (loops that do not bound a face as expected, triangles bounded
+//! in length or shape) gives None and goes to SMLib's tessellator.
 
 mod chart;
 mod edges;
@@ -17,6 +18,7 @@ mod memory;
 mod near;
 mod outline;
 mod repeats;
+mod slivers;
 
 use crate::{Bounds, Brep, Edge, Error, Face, Point, Result, Tessellation, Vertex};
 use chart::Chart;

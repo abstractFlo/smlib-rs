@@ -421,7 +421,7 @@ fn meshes_faces_up_to_their_tips() {
 /// An edge's length, over a hundred straight pieces.
 fn length(edge: &Edge) -> f64 {
     let (start, end) = edge.parameter_range().unwrap();
-    let points: Vec<[f64; 3]> = (0..=100).map(|step| edge.point_at(start + (end - start) * step as f64 / 100.0).unwrap()).collect();
+    let points: Vec<[f64; 3]> = (0..=100).map(|step| edge.point_at((start + (end - start) * step as f64 / 100.0).min(end)).unwrap()).collect();
     points.windows(2).map(|pair| (pair[0][0] - pair[1][0]).hypot(pair[0][1] - pair[1][1]).hypot(pair[0][2] - pair[1][2])).sum()
 }
 
@@ -969,7 +969,8 @@ fn pole_of(face: Face) -> Option<([f64; 3], Vec<[f64; 3]>)> {
         let at = |along: u32, share: f64| {
             let mut uv = [end + inward * share * (high[axis] - low[axis]); 2];
             uv[1 - axis] = low[1 - axis] + f64::from(along) / 200.0 * (high[1 - axis] - low[1 - axis]);
-            uv
+            // low + 1.0 * (high - low) can end a last place beyond high, which SMLib refuses
+            [0, 1].map(|axis| uv[axis].clamp(low[axis], high[axis]))
         };
         let points: Vec<[f64; 3]> = (0..=200).map(|step| face.surface().evaluate(at(step, 0.0)[0], at(step, 0.0)[1]).unwrap()).collect();
         let is_a_point = points.iter().all(|point| (0..3).all(|axis| (point[axis] - points[0][axis]).abs() < 1e-6));
@@ -983,9 +984,10 @@ fn pole_of(face: Face) -> Option<([f64; 3], Vec<[f64; 3]>)> {
 fn meshes_patches_whose_side_is_nearly_a_point() {
     thread::start();
     let body = ball_with_a_rounded_box();
-    for (chord, angle_deg) in [(0.05, 10.0), (0.01, 15.0), (0.005, 5.0)] {
+    for (chord, angle_deg) in [(0.05, 10.0), (0.01, 15.0), (0.005, 5.0), (0.02, 10.0), (0.015, 15.0)] {
         // towards such a point lines on the surface leave side by side, and three points of two of them make a sliver,
-        // whose plane says nothing about the surface's: far lower than the chord
+        // whose plane says nothing about the surface's: far lower than the chord, here lower than a 25th of it. At the
+        // last two chords, such ones that faced the other way once stood far higher
         assert_faithful_but_for_slivers("a ball with a rounded box", &body, chord, angle_deg, 0.02, chord / 25.0);
     }
     let mesh = body.tessellate_by_mesher(&quality(0.005, 5.0)).unwrap();
