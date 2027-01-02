@@ -22,8 +22,8 @@ $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
 $vs = & "$installer\vswhere.exe" -latest -products * -property installationPath
 $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
 
-# as smlib-sys builds SMLib on Windows: release defines, Unicode TCHAR, SM_API_EXPORTS for a static library
-$flags = "/nologo /std:c++17 /EHsc /MD /O2 /utf-8 /bigobj /w /DNDEBUG /DNOMINMAX /DSM_GRAPHICS_CALLBACKS=1 /DSM_API_EXPORTS /DUNICODE /D_UNICODE"
+# as smlib-sys builds SMLib on Windows: release defines, Unicode TCHAR, SMLIB_STATIC as it is no DLL
+$flags = "/nologo /std:c++17 /EHsc /MD /O2 /utf-8 /bigobj /w /DNDEBUG /DNOMINMAX /DSM_GRAPHICS_CALLBACKS=1 /DSMLIB_STATIC /DUNICODE /D_UNICODE"
 $includes = "/I`"$Root\source\SM_API\inc`" /I`"$Root\source\SMLib\inc`""
 $exe = Join-Path $Out "harness.exe"
 $compile = "call `"$vcvars`" >nul && cl $flags $includes `"$Root\tools\threads\harness.cpp`" /Fo`"$Out\\`" /Fe`"$exe`" /link `"$($Library.FullName)`""

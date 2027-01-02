@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmTArray.h
@@ -28,7 +29,7 @@
 #include <SmContext.h>
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(SMLIB_STATIC)
 #define SM_TARRAY_TEMPLATE_PREDECLARATION(x) template class SM_EXPORT SmTArray<x>
 #else
 #define SM_TARRAY_TEMPLATE_PREDECLARATION(x)

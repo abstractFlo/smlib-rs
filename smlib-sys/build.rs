@@ -40,9 +40,10 @@ impl Target {
 
     /// Defines the library and the code calling it must agree on.
     fn shared_defines(&self) -> Vec<&'static str> {
-        // SM_API_EXPORTS: on Windows the SM_API headers otherwise declare dllimport, which a static
-        // library cannot satisfy; elsewhere the headers ignore it.
-        let mut defines = vec!["NDEBUG", "NOMINMAX", "SM_GRAPHICS_CALLBACKS=1", "SM_API_EXPORTS"];
+        // SMLIB_STATIC: on Windows the headers otherwise export every class as from a DLL, which has each
+        // file compile all their inline members and templates again, which took fifteen times as long as on Linux;
+        // elsewhere the headers ignore it.
+        let mut defines = vec!["NDEBUG", "NOMINMAX", "SM_GRAPHICS_CALLBACKS=1", "SMLIB_STATIC"];
         if self.msvc {
             // SM_API's file functions take TCHAR strings, wchar_t in usd-brep's Windows build
             defines.extend(["UNICODE", "_UNICODE"]);

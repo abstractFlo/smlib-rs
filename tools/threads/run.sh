@@ -26,7 +26,7 @@ MODE="${1:-release}"
 THREADS="${2:-1,2,4,8,16}"
 PASSES="${3:-3}"
 # as smlib-sys builds them; the first include dir decides which StdAfx.h a source gets
-COMMON=(-std=c++17 -DNDEBUG -DNOMINMAX -DSM_GRAPHICS_CALLBACKS=1 -DSM_API_EXPORTS -w)
+COMMON=(-std=c++17 -DNDEBUG -DNOMINMAX -DSM_GRAPHICS_CALLBACKS=1 -DSMLIB_STATIC -w)
 FLAGS=("${COMMON[@]}" -I"$ROOT/source/SM_API/inc" -I"$ROOT/source/SMLib/inc")
 SMLIB_FLAGS=("${COMMON[@]}" -I"$ROOT/source/SMLib/inc")  # TBB only with SM_USE_TBB, which nothing sets
 SM_API_FLAGS=("${COMMON[@]}" -I"$ROOT/source/SM_API/inc" -I"$ROOT/source/SMLib/inc")
