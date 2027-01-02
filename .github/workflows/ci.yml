@@ -7,6 +7,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # the finished SMLib is kept here between runs. Its name says what it was built from, so that a change of the C++ or
+  # of the compiler never meets an old one
+  SMLIB_SYS_STORE: ${{ github.workspace }}/smlib-built
 
 jobs:
   test:
@@ -20,6 +23,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: smlib-built
+          key: smlib-host-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/**', 'smlib-sys/build.rs', 'smlib-sys/build/**', 'smlib-sys/shim/**') }}
       - run: cargo test --release
       - run: cargo run --release --example drilled_box
 
@@ -34,6 +41,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: smlib-built
+          key: smlib-host-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/**', 'smlib-sys/build.rs', 'smlib-sys/build/**', 'smlib-sys/shim/**') }}
       - run: tools/threads/run.sh release 1,2,4 1
       # writable globals against allowed.txt; GNU objdump, so Linux only
       - if: runner.os == 'Linux'
@@ -49,6 +60,10 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: smlib-built
+          key: smlib-ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/**', 'smlib-sys/build.rs', 'smlib-sys/build/**', 'smlib-sys/shim/**') }}
       - run: cargo build --release -p smlib --target aarch64-apple-ios
       - run: cargo build --release -p smlib --target aarch64-apple-ios-sim
 
@@ -63,6 +78,10 @@ jobs:
         with:
           version: 7.0.0
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: smlib-built
+          key: smlib-wasm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/**', 'smlib-sys/build.rs', 'smlib-sys/build/**', 'smlib-sys/shim/**') }}
       - run: cargo build --release -p smlib --target wasm32-unknown-emscripten
 
   package:
