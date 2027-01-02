@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME --- SmMapTypeToType.h
@@ -21,7 +22,7 @@
 
 #include <sstream>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(SMLIB_STATIC)
  #define SM_MAPTYPETOTYPE_TEMPLATE_PREDECLARATION(x,y)      \
          template struct SM_EXPORT SmAssocTypeToType<x,y> ; \
          template class  SM_EXPORT SmMapTypeToType<x,y>

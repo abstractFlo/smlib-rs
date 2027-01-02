@@ -446,7 +446,7 @@ template<class TYPE> class SmProbArray
 
 } ; // end template<class TYPE> class SmProbArray
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(SMLIB_STATIC)
 #define SM_PROB_ARRAY_TEMPLATE_PREDECLARATION(x) template class SM_EXPORT SmProbArray<x>
   SM_PROB_ARRAY_TEMPLATE_PREDECLARATION(SmVertexProps) ;
   SM_PROB_ARRAY_TEMPLATE_PREDECLARATION(SmEdgeProps) ;
@@ -652,7 +652,7 @@ template<class TYPE> class SmPairProbArray : public SmProbArray<TYPE>
 
 } ; // end template<class TYPE> class SmPairProbArray
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(SMLIB_STATIC)
 #define SM_COIN_PROB_ARRAY_TEMPLATE_PREDECLARATION(x) template class SM_EXPORT SmPairProbArray<x>
   SM_COIN_PROB_ARRAY_TEMPLATE_PREDECLARATION(SmVertexProps) ;
   SM_COIN_PROB_ARRAY_TEMPLATE_PREDECLARATION(SmEdgeProps) ;
@@ -823,7 +823,7 @@ template<class TYPE> class SmMixedProbArray : public SmProbArray<TYPE>
 
 } ; // end template<class TYPE> class SmMixedProbArray
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(SMLIB_STATIC)
 #define SM_MIXED_PROB_ARRAY_TEMPLATE_PREDECLARATION(x) template class SM_EXPORT SmMixedProbArray<x>
   SM_MIXED_PROB_ARRAY_TEMPLATE_PREDECLARATION(SmVertexProps) ;
   SM_MIXED_PROB_ARRAY_TEMPLATE_PREDECLARATION(SmEdgeProps) ;
@@ -982,7 +982,7 @@ template<class TYPE> class SmTriedProbArray : public SmProbArray<TYPE>
 
 } ; // end template<class TYPE> class SmTriedProbArray
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(SMLIB_STATIC)
 #define SM_TRIED_PROB_ARRAY_TEMPLATE_PREDECLARATION(x) template class SM_EXPORT SmTriedProbArray<x>
   SM_TRIED_PROB_ARRAY_TEMPLATE_PREDECLARATION(SmVertexProps) ;
   SM_TRIED_PROB_ARRAY_TEMPLATE_PREDECLARATION(SmEdgeProps) ;

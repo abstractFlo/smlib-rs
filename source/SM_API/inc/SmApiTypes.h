@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************
 FILE NAME: SmApiTypes.h
@@ -25,7 +26,9 @@ GENERAL NOTES:
 
 
 #if defined(_WIN32)
-#  ifdef SM_API_EXPORTS
+#  if defined(SMLIB_STATIC)
+#    define SMAPI_EXPORT
+#  elif defined(SM_API_EXPORTS)
 #    define SMAPI_EXPORT __declspec(dllexport)
 #  else
 #    define SMAPI_EXPORT __declspec(dllimport)

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /*******************************************************************//**
 * FILE NAME: SmTypes.h
@@ -40,7 +41,12 @@
 #include <stdlib.h>
 
 #if defined(_WIN32)
+// An exported class has all its inline members compiled again in every file that includes it
+#ifdef SMLIB_STATIC
+#define SM_EXPORT
+#else
 #define SM_EXPORT   __declspec( dllexport )
+#endif
 #define SM_EXPORT_TEMPLATE
 
 typedef int SmBoolean;

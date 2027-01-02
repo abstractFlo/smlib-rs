@@ -99,6 +99,13 @@ NVIDIA's its SMLib is based on.
 
 ### Changed
 
+- SMLib builds more than ten times faster for Windows: with clang-cl on one machine a file takes 1.1 s
+  on average (all 235), where it took 20 s before (35 of them measured). The headers marked every
+  class as exported from a DLL and wrote their templates out in full, so each file compiled all of
+  them again. `smlib.lib` shrinks from 1.58 GB to 50 MB and a small program from 17.6 to 9.3 MB, as it
+  no longer exports SMLib's functions. The 47 operations of `tools/threads` give the same results to
+  the last bit, as fast as before. C++ of your own that is compiled with `DEP_SMLIB_DEFINES` gets
+  `SMLIB_STATIC` in place of `SM_API_EXPORTS`.
 - `thread::end` gives a `Result`: it refuses, and leaves the thread's context as it is, while a body
   or curve that the thread built, used or changed still lives in any thread. Ending the context
   under them crashed the process at their next use.

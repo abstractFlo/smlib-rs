@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified in smlib-rs, not part of an NVIDIA release: the changes are in this repository's git history.
 
 /**********************************************************************/
 /* NURBS.H: Top level include file with all function prototypes       */
@@ -16,7 +17,11 @@
 #include <NL_Nurbsdef.h>
 
 #ifdef _WIN32
- #define GW_EXPORT   __declspec( dllexport )
+ #ifdef SMLIB_STATIC
+  #define GW_EXPORT
+ #else
+  #define GW_EXPORT   __declspec( dllexport )
+ #endif
 #elif defined(__GNUC__) && __GNUC__ >= 4
  #define GW_EXPORT __attribute__((visibility("default")))
 #else
