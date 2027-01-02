@@ -8,6 +8,10 @@ NVIDIA's its SMLib is based on.
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-02
+
+Based on NVIDIA usd-brep 2.0.0. One change breaks the API: `thread::end` gives a `Result`.
+
 ### Added
 
 - `Brep::tessellate_near` and `Nearness`: a mesh that is as close to the body as the quality's chord
@@ -769,7 +773,8 @@ OpenUSD layer, Python bindings and build tooling, with the changes below.
   reads them instead of crashing the volume.
 - Builds with gcc 15 under `-Werror`.
 
-[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.19...HEAD
+[Unreleased]: https://github.com/abstractFlo/smlib-rs/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.19...v0.2.0
 [0.1.19]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.18...v0.1.19
 [0.1.18]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.17...v0.1.18
 [0.1.17]: https://github.com/abstractFlo/smlib-rs/compare/v0.1.16...v0.1.17

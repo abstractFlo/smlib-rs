@@ -195,7 +195,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smlib"
-version = "0.1.19"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "smlib-sys",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "smlib-sys"
-version = "0.1.19"
+version = "0.2.0"
 dependencies = [
  "cc",
 ]

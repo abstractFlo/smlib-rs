@@ -1,6 +1,6 @@
 [package]
 name = "smlib"
-version = "0.1.19"
+version = "0.2.0"
 description = "Safe Rust bindings to SMLib, the NURBS B-rep solid modelling kernel from NVIDIA's usd-brep (unofficial)"
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,7 @@ keywords = ["cad", "brep", "nurbs", "geometry", "solid-modeling"]
 categories = ["api-bindings", "graphics", "mathematics"]
 
 [dependencies]
-smlib-sys = { path = "../smlib-sys", version = "0.1.19" }
+smlib-sys = { path = "../smlib-sys", version = "0.2.0" }
 # the constrained Delaunay triangulation of the mesher (src/mesher/)
 spade = { version = "2.15", default-features = false, features = ["std"] }
 
